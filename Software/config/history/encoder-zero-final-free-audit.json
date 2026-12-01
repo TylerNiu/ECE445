@@ -1,0 +1,14 @@
+{
+  "recorded_unix": 1794443170.2458067,
+  "joint_id": 2,
+  "raw": 4091,
+  "torque_enabled": false,
+  "offset_bytes": [
+    73,
+    8
+  ],
+  "lock": [
+    1
+  ],
+  "goal_raw": 4091
+}

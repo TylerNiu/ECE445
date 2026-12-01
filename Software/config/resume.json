@@ -1,0 +1,6 @@
+{
+  "calibration": "config/camera-ray-fit.json",
+  "pi_address_last_used": "10.192.36.65",
+  "motor_port_last_used": "COM12",
+  "next_step": "Implement continuous finger-following IK. Index detection and table plotting verified by operator; no automatic following yet."
+}

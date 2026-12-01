@@ -1,0 +1,5 @@
+# Verified on the project's Pi 5: 64-bit Raspberry Pi OS / Python 3.13.
+# Create the venv with --system-site-packages for OS-provided Picamera2/libcamera.
+mediapipe==1.2.2
+opencv-contrib-python==5.0.0.93
+pyserial==3.5

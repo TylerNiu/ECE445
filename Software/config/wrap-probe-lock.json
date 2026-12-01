@@ -1,0 +1,43 @@
+{
+  "status": "unsafe_long_path_observed_by_operator",
+  "joint_id": 2,
+  "recorded_unix": 1794441291.09755,
+  "evidence_source": "operator observation, not an instrumented probe trace",
+  "observation": "Encoder crosses zero; motor then reverses and attempts to spin around.",
+  "current_readonly_snapshot": {
+    "feedback": {
+      "raw": 875,
+      "load": 0,
+      "voltage": 12.3,
+      "temperature": 35
+    },
+    "mode": [
+      0
+    ],
+    "phase": [
+      12
+    ],
+    "angle_limits_bytes": [
+      0,
+      0,
+      255,
+      15
+    ],
+    "firmware_model_bytes": [
+      3,
+      10,
+      0,
+      9,
+      3
+    ],
+    "offset_bytes": [
+      85,
+      0
+    ],
+    "torque": [
+      1
+    ]
+  },
+  "ordinary_wrapped_motion_enabled": false,
+  "further_probe_enabled": false
+}

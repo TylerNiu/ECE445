@@ -1,0 +1,32 @@
+{
+  "status": "prepared",
+  "joint_id": 2,
+  "old_zero_location": 3938,
+  "shift_counts": 158,
+  "raw_before": [
+    2943,
+    3934,
+    2096,
+    1285
+  ],
+  "old_home_raw": [
+    2940,
+    872,
+    2095,
+    1287
+  ],
+  "new_home_raw": [
+    2940,
+    1030,
+    2095,
+    1287
+  ],
+  "old_offset_bytes": [
+    85,
+    0
+  ],
+  "old_lock": [
+    1
+  ],
+  "backup": "C:\\ECE445\\Software\\config\\history\\arm-before-encoder-zero-20261111-182307-338640.json"
+}

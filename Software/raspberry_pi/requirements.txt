@@ -1,0 +1,5 @@
+# Starting point only: validate and pin the vision dependency on the target Pi.
+# The legacy mediapipe==1.2.0 pin has not been verified and is not carried forward.
+mediapipe
+pyserial==3.5
+# OpenCV and Picamera2 are expected from the Raspberry Pi OS packages.

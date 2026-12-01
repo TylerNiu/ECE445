@@ -1,0 +1,6 @@
+{
+  "table_z_mm": 0.0,
+  "moving_link_floor_clearance_mm": 10.0,
+  "nonadjacent_link_clearance_mm": 10.0,
+  "note": "Initial centerline clearances, not measured body dimensions. Fixed base support may meet the table. Adjacent links share a joint intentionally. Joint raw limits also apply."
+}

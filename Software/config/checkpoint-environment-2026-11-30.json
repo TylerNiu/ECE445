@@ -1,0 +1,8 @@
+{
+  "python": "3.12.3 | packaged by conda-forge | (main, Apr 15 2024, 18:20:11) [MSC v.1938 64 bit (AMD64)]",
+  "packages": {
+    "pyserial": "3.5",
+    "numpy": "1.26.4",
+    "Pillow": "10.4.0"
+  }
+}

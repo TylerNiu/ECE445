@@ -1,0 +1,15 @@
+{
+  "minimum": [
+    -90,
+    -83.408203125,
+    -83.671875,
+    -92.021484375
+  ],
+  "maximum": [
+    90,
+    90,
+    87.890625,
+    93.603515625
+  ],
+  "note": "Unsaved HOME-relative angle constraints, retaining the latest operator-taught endpoints. Wrapped raw encoder intervals are supported."
+}

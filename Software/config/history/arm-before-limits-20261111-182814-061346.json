@@ -1,0 +1,189 @@
+{
+  "lengths_mm": [
+    149.91,
+    120.25,
+    58.96
+  ],
+  "shoulder_height_mm": 100.0,
+  "counts_per_revolution": 4096,
+  "joint_home_raw": [
+    2940,
+    1030,
+    2095,
+    1287
+  ],
+  "joint_home_angles_deg": [
+    0,
+    0,
+    0,
+    0
+  ],
+  "joint_safe_min_raw": [
+    1916,
+    6,
+    1095,
+    240
+  ],
+  "joint_safe_max_raw": [
+    3964,
+    1979,
+    3047,
+    2352
+  ],
+  "joint_raw_sign": [
+    -1,
+    -1,
+    -1,
+    1
+  ],
+  "hardware_verified": false,
+  "assumptions": [
+    "HOME corrected from a live, stationary encoder snapshot to the user's straight-UP pose; shoulder is 90 degrees from horizontal.",
+    "Base HOME defines yaw zero; +Z is up and +X is its chosen radial plane.",
+    "Shoulder is on the vertical base-yaw axis; no lateral or radial offset.",
+    "User compared manual motion with the live model and corrected IDs 1 and 3; IDs 2 and 4 matched. Encoder signs are [-1,-1,-1,+1].",
+    "Positive base yaw is counterclockwise from above; increasing ID1 raw produces negative yaw.",
+    "Camera/ring-light reference is 58.96 mm along the head link; optical direction follows that link.",
+    "Ruler-estimated shoulder height is 100 mm. Collision clearance and speed limits are not calibrated.",
+    "Public joint angles are HOME-relative zeros. FK adds fixed geometric offsets internally; raw HOME and limits are unchanged."
+  ],
+  "last_rehome": {
+    "old_home_raw": [
+      2940,
+      866,
+      2095,
+      1287
+    ],
+    "new_home_raw": [
+      2940,
+      872,
+      2095,
+      1287
+    ],
+    "delta_raw": [
+      0,
+      6,
+      0,
+      0
+    ],
+    "selected": [
+      false,
+      true,
+      false,
+      false
+    ],
+    "safe_min_raw": [
+      1951,
+      115,
+      1274,
+      1002
+    ],
+    "safe_max_raw": [
+      3885,
+      1707,
+      2980,
+      2253
+    ],
+    "limits_clipped_at_encoder_boundary": false,
+    "recorded_at": "2026-11-11T17:00:23.027800-06:00",
+    "backup": "C:\\ECE445\\Software\\config\\history\\arm-before-rehome-20261111-170022-991426.json",
+    "home_angles_deg": [
+      0,
+      90,
+      0,
+      0
+    ]
+  },
+  "joint_geometry_offsets_deg": [
+    0,
+    90,
+    0,
+    0
+  ],
+  "joint_limit_coordinates": "continuous_raw_centered_on_home",
+  "last_limits_edit": {
+    "recorded_at": "2026-11-11T17:43:29.936576-06:00",
+    "minimum_deg": [
+      -90.0,
+      -83.408203125,
+      -83.671875,
+      -92.021484375
+    ],
+    "maximum_deg": [
+      90.0,
+      90.0,
+      87.890625,
+      93.603515625
+    ],
+    "backup": "C:\\ECE445\\Software\\config\\history\\arm-before-limits-20261111-174329-934163.json"
+  },
+  "last_encoder_reindex": {
+    "status": "completed",
+    "joint_id": 2,
+    "old_zero_location": 3938,
+    "shift_counts": 158,
+    "raw_before": [
+      2943,
+      3934,
+      2096,
+      1285
+    ],
+    "old_home_raw": [
+      2940,
+      872,
+      2095,
+      1287
+    ],
+    "new_home_raw": [
+      2940,
+      1030,
+      2095,
+      1287
+    ],
+    "old_offset_bytes": [
+      85,
+      0
+    ],
+    "old_lock": [
+      1
+    ],
+    "backup": "C:\\ECE445\\Software\\config\\history\\arm-before-encoder-zero-20261111-182307-338640.json",
+    "raw_after": 4091,
+    "new_offset_bytes": [
+      73,
+      8
+    ],
+    "observed_offset_polarity": -1,
+    "expected_raw_after": 4092,
+    "torque_enabled": false,
+    "safe_min_raw": [
+      1916,
+      6,
+      1095,
+      240
+    ],
+    "safe_max_raw": [
+      3964,
+      1979,
+      3047,
+      2352
+    ],
+    "goal_write_auto_enabled_holding": true,
+    "explicit_free_reapplied": true,
+    "final_free_verified": true,
+    "final_readonly_audit": {
+      "recorded_unix": 1794443170.2458067,
+      "joint_id": 2,
+      "raw": 4091,
+      "torque_enabled": false,
+      "offset_bytes": [
+        73,
+        8
+      ],
+      "lock": [
+        1
+      ],
+      "goal_raw": 4091
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "lengths_mm": [149.91, 120.25, 58.96],
+  "shoulder_height_mm": 100.0,
+  "counts_per_revolution": 4096,
+  "joint_home_raw": [2967, 862, 2096, 1326],
+  "joint_safe_min_raw": [1975, 93, 1236, 1006],
+  "joint_safe_max_raw": [3909, 1685, 2942, 2257],
+  "joint_raw_sign": [1, -1, 1, 1],
+  "hardware_verified": false,
+  "assumptions": [
+    "Straight horizontal HOME; base HOME heading defines +X; +Z is up.",
+    "Shoulder is on the vertical base-yaw axis; no lateral or radial offset.",
+    "Three pitch joints are parallel and direct drive. ID2 raw direction is opposite IDs 3 and 4: signs [-1,+1,+1].",
+    "Positive base yaw is counterclockwise from above. Its raw sign is provisional and must be checked.",
+    "Camera/ring-light reference is 58.96 mm along the head link; optical direction follows that link.",
+    "Ruler-estimated shoulder height is 100 mm. Collision clearance and speed limits are not calibrated."
+  ]
+}

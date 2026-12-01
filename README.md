@@ -4,6 +4,7 @@ Digital lab notebook and project documentation for Team 23.
 
 ## Repository structure
 
+- `Software/` - robotic lamp Pi/ESP32 source, setup notes, and follow-hand development plan; see [Software/README.md](Software/README.md)
 - `notebook/entries/` — chronological, dated lab-notebook entries
 - `notebook/meetings/` — meeting notes and action items
 - `proposal/` — project proposal drafts and supporting design material

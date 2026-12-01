@@ -1,0 +1,24 @@
+# Python environments and local artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Download models locally; document their source/version when selected.
+*.task
+
+# Arduino/build artifacts
+.pio/
+build/
+*.bin
+*.elf
+*.hex
+
+# Local configuration and camera captures
+.env
+.env.*
+!.env.example
+captures/
+checkpoints/
