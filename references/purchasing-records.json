@@ -1,0 +1,113 @@
+{
+  "reconstructed_on": "2026-11-30",
+  "note": "Order request and dated BOM exports; payment, fulfillment and delivery dates are not established.",
+  "sources": [
+    {
+      "file": "ECE_445_Order_Form_Group23_Wesley.xlsx",
+      "sheet": "Order Form",
+      "date_cell": "B11",
+      "request_date": "2026-10-06",
+      "team": 23,
+      "items": [
+        {
+          "range": "B17:C17",
+          "part": "Capacitor - 10\u00b5F / 20% / 35V (1206)",
+          "quantity": 5
+        },
+        {
+          "range": "B18:C18",
+          "part": "Resistor - 22\u03a9 / 1% / (1/10W) (0603)",
+          "quantity": 2
+        },
+        {
+          "range": "B19:C19",
+          "part": "Resistor - 10k\u03a9 (0603)",
+          "quantity": 4
+        },
+        {
+          "range": "B20:C20",
+          "part": "Diode - 82400102 TVS 5VWM 7.7VC (SOT23-6L)",
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "file": "BOM_Board1_PCB2_2026-10-22.xlsx",
+      "date_basis": "date in export filename",
+      "sheet": "BOM_Board1_PCB2_2026-10-22",
+      "selected_rows": [
+        {
+          "row": 21,
+          "quantity": 1,
+          "comment": "AO3400A",
+          "designator": "Q1",
+          "footprint": "SOT-23-3_L2.9-W1.3-P1.90-LS2.4-BR",
+          "manufacturer_part": "AO3400A"
+        },
+        {
+          "row": 35,
+          "quantity": 1,
+          "comment": "TPS566231RQFR",
+          "designator": "U1",
+          "footprint": "VQFN-HR-9_2.0-W1.5-P0.5-TL_TI_RQF0009A",
+          "manufacturer_part": "TPS566231RQFR"
+        },
+        {
+          "row": 36,
+          "quantity": 1,
+          "comment": "ESPS3-32-WROOM-1-N16R8",
+          "designator": "U2",
+          "footprint": "WIRELM-SMD_ESP32-S3-WROOM-1",
+          "manufacturer_part": "ESPS3-32-WROOM-1-N16R8"
+        },
+        {
+          "row": 38,
+          "quantity": 1,
+          "comment": "TPS54202HDDCR",
+          "designator": "U5",
+          "footprint": "SOT-23-6_L2.9-W1.6-P0.95-LS2.8-BL",
+          "manufacturer_part": "TPS54202HDDCR"
+        }
+      ]
+    },
+    {
+      "file": "BOM_Board1_Schematic1_2026-10-29.xlsx",
+      "date_basis": "date in export filename",
+      "sheet": "BOM_Board1_Schematic1_2026-10-2",
+      "selected_rows": [
+        {
+          "row": 23,
+          "quantity": 1,
+          "comment": "AO3400A",
+          "designator": "Q1",
+          "footprint": "SOT-23-3_L2.9-W1.3-P1.90-LS2.4-BR",
+          "manufacturer_part": "AO3400A"
+        },
+        {
+          "row": 41,
+          "quantity": 1,
+          "comment": "ESPS3-32-WROOM-1-N16R8",
+          "designator": "U2",
+          "footprint": "WIRELM-SMD_ESP32-S3-WROOM-1",
+          "manufacturer_part": "ESPS3-32-WROOM-1-N16R8"
+        },
+        {
+          "row": 43,
+          "quantity": 1,
+          "comment": "TPS54202HDDCR",
+          "designator": "U5",
+          "footprint": "SOT-23-6_L2.9-W1.6-P0.95-LS2.8-BL",
+          "manufacturer_part": "TPS54202HDDCR"
+        },
+        {
+          "row": 46,
+          "quantity": 1,
+          "comment": "TLVM13660RDLR",
+          "designator": "U8",
+          "footprint": "QFN-16_L5.5-W5.0-P0.50-TL-EP_TI_PTPSM63606RDLR",
+          "manufacturer_part": "TLVM13660RDLR"
+        }
+      ]
+    }
+  ]
+}
