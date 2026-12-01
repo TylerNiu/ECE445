@@ -60,6 +60,14 @@ class ServoBusTests(unittest.TestCase):
                 bus.position(3, 2040, speed=speed)
             self.assertIsNone(bus.serial.packet)
 
+    def test_position_encodes_selected_acceleration(self):
+        bus = self.bus(reply(3))
+        bus.position(3, 2040, speed=683, acceleration=4)
+        self.assertEqual(bus.serial.packet[5:-1], bytes((41, 4, 248, 7, 0, 0, 171, 2)))
+        for acceleration in (0, 11, 2.5):
+            with self.assertRaises(ValueError):
+                bus.position(3, 2040, acceleration=acceleration)
+
     def test_higher_speed_is_encoded_without_the_old_160_count_clamp(self):
         bus = self.bus(reply(3))
         bus.position(3, 2040, speed=683)

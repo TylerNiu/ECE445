@@ -77,7 +77,7 @@ class WorkspaceAppTests(unittest.TestCase):
             finally: os.chdir(previous)
         self.assertEqual(failures, [])
         self.assertEqual(stopped, [True])
-        self.assertEqual(calls, [{'distance_mm': 234., 'elevation': 45., 'azimuth': -180., 'auto_angles': True, 'speed_deg_s': 45.}])
+        self.assertEqual(calls, [{'distance_mm': 234., 'elevation': 45., 'azimuth': -180., 'auto_angles': True, 'speed_deg_s': 45., 'acceleration': 10}])
 
     def test_angle_substitution_does_not_overwrite_requested_azimuth(self):
         arm = workspace_app.Arm.load()

@@ -19,12 +19,23 @@ from .camera_calibration import (arm_signature, canvas_to_image, fit_mapping,
 from .finger_tracking import project_fingertip
 
 
+def target_label(ray):
+    if ray.get('gesture') == 'fist':
+        return 'Fist center'
+    if ray.get('gesture') == 'open_palm':
+        return 'Open palm center'
+    if ray.get('gesture') == 'victory':
+        return 'V sign'
+    return 'Index tip (optical flow)' if ray['source'] == 'optical_flow' else 'Index tip'
+
+
 class AlignmentWindow:
     def __init__(self, parent, arm, table_z, request_sample, on_points, on_test_point, stop_callback=None, on_finger=None):
         self.arm, self.table_z = arm, table_z
         self.request_sample, self.on_points, self.on_test_point = request_sample, on_points, on_test_point
         self.on_finger = on_finger or (lambda ray: None)
         self.finger_ray = None
+        self.tracking_surface = None
         self.window = tk.Toplevel(parent)
         self.window.title('Lamp — four-mark camera alignment')
         self.window.geometry(f'1180x790+{640 if parent.winfo_screenwidth() >= 1820 else 0}+30')
@@ -230,9 +241,12 @@ class AlignmentWindow:
             detection = json.loads(self.frame_meta.get('X-Index-Fingertip') or '{}')
             ray = project_fingertip(self.session, self.arm, list(self.samples), detection,
                                    self.latest.size, self.frame_meta.get('X-Rotation-Deg'),
-                                   self.frame_meta.get('captured_at', 0.), time.monotonic())
+                                   self.frame_meta.get('captured_at', 0.), time.monotonic(),
+                                   surface=self.tracking_surface)
             p = ray['point_mm']
-            self.finger_info.set(f'Index tip on table: X {p[0]:.1f}, Y {p[1]:.1f}, Z {p[2]:.1f} mm (assumed tabletop). Follow is controlled in the workspace.')
+            ray['source'] = detection.get('source', 'landmark')
+            label = target_label(ray)
+            self.finger_info.set(f"{label} on {ray['surface']}: X {p[0]:.1f}, Y {p[1]:.1f}, Z {p[2]:.1f} mm (estimated).")
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             self.finger_info.set(f'Index tip: {exc}')
         changed = self.finger_ray != ray
@@ -539,7 +553,8 @@ class AlignmentWindow:
         if self.display_mode == 'live' and self.finger_ray:
             x, y = image_to_canvas(self.finger_ray['pixel'], frame.size, (cw, ch))
             self.canvas.create_oval(x-7, y-7, x+7, y+7, fill='#ff92ed', outline='white', width=2)
-            self.canvas.create_text(x+12, y-12, text='Index tip', fill='#ff92ed', anchor='w')
+            label = target_label(self.finger_ray)
+            self.canvas.create_text(x+12, y-12, text=label, fill='#ff92ed', anchor='w')
 
     def poll(self):
         frame_changed = False

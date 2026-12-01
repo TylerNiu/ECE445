@@ -1,11 +1,12 @@
 """HOME correction preserves angle ranges, is selective, and backs up config."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from lamp_kinematics import Arm
-from lamp_kinematics.rehome import propose_home, save_home
+from lamp_kinematics.rehome import firmware_home_limits, propose_home, save_home, sync_home_limits
 
 
 class RehomeTests(unittest.TestCase):
@@ -72,6 +73,42 @@ class RehomeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed externally'):
                 save_home(self.arm, self.arm.home, path=path)
             self.assertEqual(path.read_text(), text)
+
+    def test_firmware_range_uses_selected_home_and_rejects_wrap(self):
+        arm = replace(self.arm, home=(2048, *self.arm.home[1:]),
+                      low=(1024, *self.arm.low[1:]), high=(3072, *self.arm.high[1:]))
+        raw = (2058, *arm.home[1:])
+        selected = (True, False, False, False)
+        candidate, _ = propose_home(arm, raw, selected)
+        self.assertEqual(firmware_home_limits(candidate, selected), {1: (1034, 3082)})
+        candidate, _ = propose_home(arm, (127, *raw[1:]), selected)
+        with self.assertRaisesRegex(ValueError, 'across encoder zero'):
+            firmware_home_limits(candidate, selected)
+
+    def test_firmware_limits_are_written_and_rolled_back_if_home_save_fails(self):
+        class Bus:
+            def __init__(self):
+                self.values = {9: bytes((0, 0, 255, 15)), 33: b'\x00',
+                               40: b'\x00', 55: b'\x01'}
+            def read(self, ident, register, count):
+                return self.values[register]
+            def write(self, ident, register, data):
+                if register == 9:
+                    assert self.values[55] == b'\x00'
+                self.values[register] = bytes(data)
+
+        bus = Bus()
+        original = dict(bus.values)
+        with tempfile.TemporaryDirectory() as folder:
+            pending = Path(folder)/'pending.json'
+            with self.assertRaisesRegex(OSError, 'save failed'):
+                with sync_home_limits(bus, {1: (1024, 3072)}, pending):
+                    self.assertEqual(bus.values[9], bytes((0, 4, 0, 12)))
+                    self.assertEqual(bus.values[55], b'\x01')
+                    self.assertTrue(pending.exists())
+                    raise OSError('save failed')
+            self.assertEqual(bus.values, original)
+            self.assertFalse(pending.exists())
 
 
 if __name__ == '__main__':

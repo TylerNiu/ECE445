@@ -70,7 +70,7 @@ class Plant:
     def write(self, ident, address, data):
         self.writes.append((self.time, "torque", ident, data[0]))
 
-    def position(self, ident, raw, speed=10):
+    def position(self, ident, raw, speed=10, *, acceleration=1):
         self.writes.append((self.time, "hold/setup", ident, raw))
         self.goals[ident-1] = raw
         self.speed_limits[ident-1] = speed

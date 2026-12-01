@@ -1,5 +1,6 @@
 """Yaw plus three parallel pitch joints; public lengths in mm and angles in degrees."""
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import product
 import json
 import math
@@ -150,13 +151,26 @@ class Arm:
             branches = [(bearing, rho), (bearing+180, -rho)]
         else:
             branches = [(self.geometric_angles(seed)[0], 0.)]
+        return self._inverse_branches((x, y, z), pitch_deg, seed, branches)
+
+    @cached_property
+    def _inverse_limits(self):
+        first = self.continuous_to_angles(self.low)
+        second = self.continuous_to_angles(self.high)
+        return tuple((min(a, b), max(a, b)) for a, b in zip(first, second))
+
+    def _inverse_branches(self, position, pitch_deg, seed, branches):
+        """Solve for prepared yaw/radius branches from a validated seed."""
+        z = position[2]
         phi = math.radians(pitch_deg)
         a, b, c = self.lengths
+        yaw_offset, shoulder_offset, elbow_offset, head_offset = self.geometry_offsets
+        limits = self._inverse_limits
+        head_radius = c*math.cos(phi)
+        z_rel = z-self.height-c*math.sin(phi)
 
         def equivalents(angle, index):
-            ends = [self.home_angles[index]+self.signs[index]*(raw-self.home[index])*360/self.counts
-                    for raw in (self.low[index], self.high[index])]
-            low, high = min(ends), max(ends)
+            low, high = limits[index]
             first = math.ceil((low-angle-1e-8)/360)
             last = math.floor((high-angle+1e-8)/360)
             return [angle+360*k for k in range(first, last+1)]
@@ -164,18 +178,23 @@ class Arm:
         solutions = []
         geometrically_reachable = False
         for yaw, signed_radius in branches:
-            r = signed_radius - c*math.cos(phi)
-            z_rel = z - self.height - c*math.sin(phi)
+            r = signed_radius-head_radius
             cosine = (r*r + z_rel*z_rel - a*a - b*b)/(2*a*b)
             if abs(cosine) > 1+1e-10:
                 continue
             geometrically_reachable = True
+            yaw_options = equivalents(yaw-yaw_offset, 0)
+            if not yaw_options:
+                continue
             elbow_magnitude = math.acos(max(-1., min(1., cosine)))
             for elbow in (elbow_magnitude, -elbow_magnitude):
+                elbow_options = equivalents(math.degrees(elbow)-elbow_offset, 2)
+                if not elbow_options:
+                    continue
                 shoulder = math.atan2(z_rel, r)-math.atan2(b*math.sin(elbow), a+b*math.cos(elbow))
-                angles = self.public_angles((yaw, math.degrees(shoulder), math.degrees(elbow),
-                          pitch_deg-math.degrees(shoulder+elbow)))
-                for q in product(*(equivalents(angle, i) for i, angle in enumerate(angles))):
+                shoulder_options = equivalents(math.degrees(shoulder)-shoulder_offset, 1)
+                head_options = equivalents(pitch_deg-math.degrees(shoulder+elbow)-head_offset, 3)
+                for q in product(yaw_options, shoulder_options, elbow_options, head_options):
                     try:
                         raw = self.angles_to_raw(q)
                     except ValueError:
@@ -184,13 +203,13 @@ class Arm:
                            for s in solutions):
                         continue
                     exact = self.forward(q)
-                    error = math.dist(exact["position_mm"], (x, y, z))
+                    error = math.dist(exact["position_mm"], position)
                     if error > 1e-5 or abs(wrapped(exact["pitch_deg"]-pitch_deg)) > 1e-7:
                         continue
                     quantized = self.forward(self.raw_to_angles(raw))
                     solutions.append({"angles_deg": q, "raw_preview": raw,
                                       "position_error_mm": error,
-                                      "rounded_raw_position_error_mm": math.dist(quantized["position_mm"], (x, y, z)),
+                                      "rounded_raw_position_error_mm": math.dist(quantized["position_mm"], position),
                                       "travel_cost": sum((u-v)**2 for u, v in zip(q, seed))})
         if not solutions:
             if not geometrically_reachable:

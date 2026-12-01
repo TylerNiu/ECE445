@@ -42,6 +42,7 @@ class ArmView(ttk.Frame):
         self.calibration_origin = None
         self.calibration_test = None
         self.index_finger = None
+        self.tracking_surface = None
         self._draw_job = None
         self._background_key = self._scene_key = None
         self._workspace_version = 0
@@ -72,6 +73,10 @@ class ArmView(ttk.Frame):
 
     def set_target(self, point):
         self.target = point
+        self.draw()
+
+    def set_tracking_surface(self, surface):
+        self.tracking_surface = surface
         self.draw()
 
     def set_calibration(self, points, origin=None):
@@ -171,7 +176,7 @@ class ArmView(ttk.Frame):
         stale = self.last_read is None or time.monotonic()-self.last_read > 1 or self.error is not None
         finger_fresh = bool(self.index_finger and time.monotonic()-self.index_finger['captured_at'] <= .8)
         background = (width, height, scale, self.azimuth, self.elevation,
-                      self.show_workspace.get(), self._workspace_version)
+                      self.show_workspace.get(), self._workspace_version, self.tracking_surface)
         scene = (background, self.arm, self.safety, self.raw, self.goal_raw, self.target,
                  self.error, stale, self.calibration_points, self.calibration_origin,
                  self.calibration_test, self.index_finger, finger_fresh)
@@ -198,6 +203,22 @@ class ArmView(ttk.Frame):
                 for p in self.workspace_points[::step]:
                     x, y = xy(p)
                     c.create_oval(x-1, y-1, x+1, y+1, fill='#36546c', outline='', tags='background')
+            if self.tracking_surface is not None:
+                surface = self.tracking_surface
+
+                def curve(points, color, dash=None):
+                    c.create_line(*(v for point in points for v in xy(point)),
+                                  fill=color, dash=dash, tags='background')
+
+                for az in (0., math.pi/3, 2*math.pi/3):
+                    r = surface.sphere_radius
+                    curve(((r*math.cos(t)*math.cos(az), r*math.cos(t)*math.sin(az),
+                            surface.table_z+r*math.sin(t))
+                           for t in (math.pi*i/24 for i in range(25))), '#51667e', (3, 5))
+                for r, color, dash in ((surface.sphere_radius, '#51667e', (3, 5)),
+                                       (surface.table_radius, '#4b9caa', None)):
+                    curve(((r*math.cos(t), r*math.sin(t), surface.table_z)
+                           for t in (math.tau*i/48 for i in range(49))), color, dash)
             self._background_key = background
             c.tag_lower('background')
         if finger_fresh:
@@ -205,7 +226,10 @@ class ArmView(ttk.Frame):
             line(self.index_finger['origin_mm'], point, '#ff92ed', 2, dash=(4, 4))
             x, y = xy(point)
             c.create_oval(x-7, y-7, x+7, y+7, fill='#ff92ed', outline='white', width=2)
-            c.create_text(x+12, y-15, text=f'Index tip: X {point[0]:.1f}, Y {point[1]:.1f} mm',
+            surface = self.index_finger.get('surface', 'table')
+            label = {'fist': 'Fist center', 'open_palm': 'Open palm center',
+                     'victory': 'V sign'}.get(self.index_finger.get('gesture'), 'Index tip')
+            c.create_text(x+12, y-15, text=f'{label} ({surface}): {point[0]:.1f}, {point[1]:.1f}, {point[2]:.1f} mm',
                           fill='#ff92ed', anchor='w')
         for label, point in self.calibration_points.items():
             x, y = xy(point)
@@ -228,7 +252,7 @@ class ArmView(ttk.Frame):
         if self.target is not None:
             x, y = xy(self.target)
             c.create_oval(x-6, y-6, x+6, y+6, fill="#ffe268", outline="#fff9bf", width=2)
-            c.create_text(x+10, y+10, text=f"Target ({self.target[0]:.0f}, {self.target[1]:.0f})",
+            c.create_text(x+10, y+10, text=f"Target ({self.target[0]:.0f}, {self.target[1]:.0f}, {self.target[2]:.0f})",
                           fill="#ffe268", anchor="nw")
         for endpoint, color, label in (((100, 0, 0), "#ff7f7f", "+X"),
                                        ((0, 100, 0), "#8edb82", "+Y"),
@@ -239,7 +263,8 @@ class ArmView(ttk.Frame):
         state = "WAITING FOR SERVO FEEDBACK" if self.raw is None else (
             "STALE / FAULT: last known pose" if stale else "LIVE: measured servo positions")
         c.create_text(15, 18, text=state, fill="#ffb85c" if stale else "#74e5b1", anchor="nw", font=("Arial", 11, "bold"))
-        c.create_text(15, 43, text="Green: encoder pose | Red: IK goal | Yellow: table target\nGrid: 100 mm | Workspace dots are optional",
+        c.create_text(15, 43, text="Green: encoder pose | Red: IK goal | Yellow: target\n"
+                      "Grid: 100 mm | Teal ring: table limit | Dashed arcs: sphere",
                       fill="#afc1d5", anchor="nw")
 
         def chain(raw, color, ghost=False):

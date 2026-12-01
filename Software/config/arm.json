@@ -7,10 +7,10 @@
   "shoulder_height_mm": 100.0,
   "counts_per_revolution": 4096,
   "joint_home_raw": [
-    2940,
-    1030,
-    2095,
-    1287
+    2048,
+    2085,
+    2078,
+    1282
   ],
   "joint_home_angles_deg": [
     0,
@@ -19,16 +19,16 @@
     0
   ],
   "joint_safe_min_raw": [
-    1916,
-    6,
-    1095,
-    240
+    1024,
+    1061,
+    1078,
+    235
   ],
   "joint_safe_max_raw": [
-    3964,
-    1979,
-    3047,
-    2352
+    3072,
+    3034,
+    3030,
+    2347
   ],
   "joint_raw_sign": [
     -1,
@@ -49,47 +49,47 @@
   ],
   "last_rehome": {
     "old_home_raw": [
-      2940,
-      866,
-      2095,
-      1287
+      128,
+      1015,
+      2078,
+      1282
     ],
     "new_home_raw": [
-      2940,
-      872,
-      2095,
-      1287
+      2048,
+      2085,
+      2078,
+      1282
     ],
     "delta_raw": [
-      0,
-      6,
+      1920,
+      1070,
       0,
       0
     ],
     "selected": [
-      false,
+      true,
       true,
       false,
       false
     ],
     "safe_min_raw": [
-      1951,
-      115,
-      1274,
-      1002
+      1024,
+      1061,
+      1078,
+      235
     ],
     "safe_max_raw": [
-      3885,
-      1707,
-      2980,
-      2253
+      3072,
+      3034,
+      3030,
+      2347
     ],
     "limits_clipped_at_encoder_boundary": false,
-    "recorded_at": "2026-11-11T17:00:23.027800-06:00",
-    "backup": "C:\\ECE445\\Software\\config\\history\\arm-before-rehome-20261111-170022-991426.json",
+    "recorded_at": "2026-12-01T00:50:45.760327-06:00",
+    "backup": "C:\\ECE445\\Software\\config\\history\\arm-before-rehome-20261201-005045-759326.json",
     "home_angles_deg": [
       0,
-      90,
+      0,
       0,
       0
     ]

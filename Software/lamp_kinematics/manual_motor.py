@@ -15,13 +15,14 @@ from .motion import checked_feedback, hold_healthy
 from .safety import SafetyModel
 from .servo_bus import ServoBus, ServoFault
 from .servo_routes import require_verified_route
-from .motor_speed import MAX_SPEED_DEG_S, speed_to_raw
+from .motor_speed import MAX_SPEED_DEG_S, speed_to_raw, DEFAULT_ACCELERATION, validate_acceleration
 
 
-def send_target(bus, arm, safety, ident, angle, speed, stop, monitor=None):
+def send_target(bus, arm, safety, ident, angle, speed, stop, monitor=None, *, acceleration=DEFAULT_ACCELERATION):
     """Send one full position goal; verify the whole independently moving box."""
     if ident not in (1, 2, 3, 4) or not math.isfinite(angle):
         raise ValueError('Invalid joint/angle')
+    validate_acceleration(acceleration)
     speed_to_raw(speed, arm.counts)
     if stop.is_set():
         return
@@ -41,7 +42,7 @@ def send_target(bus, arm, safety, ident, angle, speed, stop, monitor=None):
     if stop.is_set():
         return
     raw_speed = speed_to_raw(speed, arm.counts)
-    bus.position(ident, target, speed=raw_speed)
+    bus.position(ident, target, speed=raw_speed, acceleration=acceleration)
     if not stop.is_set() and not torque[ident-1]:
         bus.write(ident, 40, (1,))
     return {'id': ident, 'target_raw': target, 'target_angle_deg': angle,

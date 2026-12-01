@@ -22,3 +22,4 @@ build/
 !.env.example
 captures/
 checkpoints/
+config/rehome-limits-pending.json

@@ -104,8 +104,8 @@ def fitted_camera_parameters(calibration, arm):
             'note': 'Fitted pixel rays in rigid head coordinates; no retained table-point mapping.'}
 
 
-def moving_camera_ray(calibration, arm, raw, pixel):
-    """Project a pixel ray from the current measured head pose onto its table."""
+def moving_camera_ray(calibration, arm, raw, pixel, *, surface=None):
+    """Project a pixel from the measured head pose onto a tracking surface."""
     import json
     fit = calibration if calibration.get('kind') == 'head_ray_fit' else fitted_camera_parameters(calibration, arm)
     if json.dumps(fit['geometry'], sort_keys=True) != json.dumps(camera_geometry(arm), sort_keys=True):
@@ -121,10 +121,16 @@ def moving_camera_ray(calibration, arm, raw, pixel):
     direction /= norm
     origin = np.asarray(arm.forward(q)['position_mm'])
     table_z = float(fit['table_z'])
-    if direction[2] >= -1e-6 or origin[2] <= table_z:
-        raise ValueError('This pixel ray does not point forward/down onto the table')
-    point = origin+(table_z-origin[2])/direction[2]*direction
-    return {'point_mm': point.tolist(), 'origin_mm': origin.tolist(),
+    if surface is None:
+        if direction[2] >= -1e-6 or origin[2] <= table_z:
+            raise ValueError('This pixel ray does not point forward/down onto the table')
+        point = origin+(table_z-origin[2])/direction[2]*direction
+        kind = 'table'
+    else:
+        if not math.isclose(table_z, surface.table_z, abs_tol=1e-6):
+            raise ValueError('Camera calibration and tracking surface have different tabletop heights')
+        point, kind = surface.intersect(origin, direction)
+    return {'point_mm': list(point), 'surface': kind, 'origin_mm': origin.tolist(),
             'direction': direction.tolist(), 'camera_raw': list(raw)}
 
 

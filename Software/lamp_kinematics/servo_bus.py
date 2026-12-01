@@ -2,7 +2,7 @@
 import time
 
 import serial
-from .motor_speed import MAX_SPEED_RAW
+from .motor_speed import MAX_SPEED_RAW, DEFAULT_ACCELERATION, validate_acceleration
 
 
 class ServoFault(RuntimeError):
@@ -72,14 +72,14 @@ class ServoBus:
                 "load": load & 0x3ff, "voltage": data[6] / 10,
                 "temperature": data[7]}
 
-    def position(self, ident, raw, speed=10):
+    def position(self, ident, raw, speed=10, *, acceleration=DEFAULT_ACCELERATION):
         if not isinstance(raw, int) or not 0 <= raw <= 4095:
             raise ValueError("Invalid single-turn position")
         if not isinstance(speed, int) or not 1 <= speed <= MAX_SPEED_RAW:
             raise ValueError(f"Speed must be 1–{MAX_SPEED_RAW} counts/s")
         # Default holds retain 10 counts/s. Motion explicitly supplies its cap.
         # A zero servo speed would select unrestricted speed; never send zero.
-        self.write(ident, 41, (1, raw & 255, raw >> 8, 0, 0, speed & 255, speed >> 8))
+        self.write(ident, 41, (validate_acceleration(acceleration), raw & 255, raw >> 8, 0, 0, speed & 255, speed >> 8))
 
     def goal(self, ident, raw):
         """Update only the target; retain initialized low speed/acceleration."""

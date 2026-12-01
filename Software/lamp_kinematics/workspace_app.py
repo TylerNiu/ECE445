@@ -22,8 +22,9 @@ from .recovery import home_plan, recheck
 from .scroll_panel import ScrollPanel
 from .servo_routes import probe_block_reason
 from .azimuth import camera_side_to_beam, beam_to_camera_side
-from .follow import FingerTarget, run_follow
-from .motor_speed import MAX_SPEED_DEG_S, DEFAULT_SPEED_DEG_S, speed_to_raw
+from .follow import DEFAULT_GESTURE_SPEED, MAX_GESTURE_SPEED, MIN_GESTURE_SPEED, FingerTarget, run_follow
+from .tracking_surface import TrackingSurface
+from .motor_speed import MAX_SPEED_DEG_S, speed_to_raw, MAX_ACCELERATION, validate_acceleration
 
 
 def main():
@@ -36,7 +37,7 @@ def main():
     parser.add_argument('--target', nargs=2, type=float, default=(360., 0.), metavar=('X_MM', 'Y_MM'))
     parser.add_argument('--camera-side-azimuth', type=float, help='Target-to-camera azimuth: 0 puts the camera on the +X side')
     parser.add_argument('--distance-mm', type=float, help='Start with fixed camera-to-target distance enabled')
-    parser.add_argument('--speed-deg-s', type=float, default=DEFAULT_SPEED_DEG_S, help='Common motor speed, 0.1–60 degrees/s')
+    parser.add_argument('--speed-deg-s', type=float, default=40., help='Common motor speed, 0.1–60 degrees/s')
     parser.add_argument('--home-speed-deg-s', type=float, default=4., help='HOME return speed, 0.1–60 degrees/s')
     parser.add_argument('--limits-draft', help='Restore unsaved staged limits in HOME-relative degrees')
     parser.add_argument('--wrap-probe', action='store_true', help='Show the supervised ID2 crossing test')
@@ -91,6 +92,9 @@ def main():
                 raise ValueError('The arm moved during HOME capture. Align it and let it settle, then read again.')
             return samples[-1], feedback
         try:
+            from .rehome import REHOME_PENDING, firmware_home_limits, firmware_home_readings, sync_home_limits
+            if REHOME_PENDING.exists():
+                raise ValueError(f'Unresolved HOME firmware limits journal: {REHOME_PENDING}')
             pending_encoder = Path(__file__).resolve().parents[1]/'config/encoder-center-pending.json'
             if pending_encoder.exists():
                 raise ValueError('Unresolved encoder calibration journal; motor connection disabled until recovery: '+str(pending_encoder))
@@ -153,7 +157,9 @@ def main():
                                    lambda: token != epoch or shutdown.is_set(), motion_feedback,
                                    lambda p: emit('follow_plan', {'token': token, 'plan': p}),
                                    lambda m: emit('message', m), initially_active=was_active,
-                                   status=lambda m: emit('follow_status', {'token': token, 'message': m}))
+                                   status=lambda m: emit('follow_status', {'token': token, 'message': m}),
+                                   distance_changed=lambda d, g: emit('follow_distance', {'token': token, 'distance': d, 'gesture': g}),
+                                   gesture_speed=lambda: gesture_speed_mm_s)
                         active_envelope = None
                         emit('done', 'Finger following stopped. Press START FINGER FOLLOW to enable it again.')
                     elif action == "capture":
@@ -174,7 +180,8 @@ def main():
                         selected, plan = plan, None
                         outcome = execute_direct(bus, arm, selected, stop, lambda m: emit("message", m),
                                                  motion_feedback, safety, monitor,
-                                                 speed_raw=speed_to_raw(data['speed_deg_s'], arm.counts))
+                                                 speed_raw=speed_to_raw(data['speed_deg_s'], arm.counts),
+                                                 acceleration=data['acceleration'])
                         direct_active = not stop.is_set()
                         active_envelope = (selected['start'], selected['end']) if direct_active else None
                         state = (outcome or {}).get("status")
@@ -190,7 +197,9 @@ def main():
                     elif action == 'manual_move':
                         plan = None
                         direct_active = True
-                        result = send_target(bus, arm, safety, *data, stop, monitor=monitor)
+                        ident, angle, speed, acceleration = data
+                        result = send_target(bus, arm, safety, ident, angle, speed, stop,
+                                             monitor=monitor, acceleration=acceleration)
                         direct_active = bool(result)
                         active_envelope = (result['start_raw'], result['end_raw']) if result else None
                         if result:
@@ -269,9 +278,11 @@ def main():
                     elif action in ('rehome_preview', 'rehome_save'):
                         from .rehome import propose_home, save_home
                         raw, feedback = stationary_raw(token)
-                        candidate, proposed = propose_home(arm, raw, data['selected'])
+                        mapped_raw = firmware_home_readings(raw, data['selected'])
+                        candidate, proposed = propose_home(arm, mapped_raw, data['selected'])
+                        firmware_limits = firmware_home_limits(candidate, data['selected'])
                         candidate_safety = SafetyModel.load(candidate)
-                        candidate_safety.check_raw(raw)
+                        candidate_safety.check_raw(mapped_raw)
                         if token != epoch or shutdown.is_set():
                             raise ValueError('HOME capture cancelled')
                         if action == 'rehome_preview':
@@ -279,11 +290,18 @@ def main():
                         else:
                             if max(map(abs, arm.raw_deltas(raw, data['raw']))) > 2:
                                 raise ValueError('Pose changed since the preview. Read the aligned pose again before saving.')
-                            arm, saved = save_home(arm, raw, data['selected'])
-                            safety = SafetyModel.load(arm)
+                            with sync_home_limits(bus, firmware_limits,
+                                                  encoder_shift={i: (r, m) for i, (r, m) in enumerate(zip(raw, mapped_raw), 1) if r != m},
+                                                  cancelled=lambda: token != epoch or shutdown.is_set()):
+                                feedback = monitor.read(bus, candidate)
+                                candidate_safety.check_raw([r['raw'] for r in feedback])
+                                if token != epoch or shutdown.is_set():
+                                    raise ValueError('HOME save cancelled')
+                                arm, saved = save_home(arm, mapped_raw, data['selected'])
+                            safety = candidate_safety
                             plan, direct_active, previous_warning = None, False, None
                             motion_feedback(feedback)
-                            emit('rehome_saved', {**saved, 'raw': raw})
+                            emit('rehome_saved', {**saved, 'raw': [r['raw'] for r in feedback]})
                     elif action in ("hold", "free"):
                         direct_active = False
                         plan = None
@@ -305,6 +323,9 @@ def main():
                 except Exception as exc:
                     stop.set()
                     plan = None
+                    if REHOME_PENDING.exists():
+                        direct_active = False
+                        raise
                     if direct_active:
                         skip = (getattr(exc, 'ident', None),) if getattr(exc, 'inhibit_writes', False) else ()
                         emit('message', hold_direct(bus, arm, monitor, skip))
@@ -369,6 +390,9 @@ def main():
     manual_buttons = []
     motor_live = [tk.StringVar(value='—') for _ in range(4)]
     motor_targets = [tk.StringVar(value='0') for _ in range(4)]
+    acceleration_setting = tk.StringVar(value='10')
+    gesture_speed_mm_s = DEFAULT_GESTURE_SPEED
+    gesture_speed_setting = tk.StringVar(value=f'{gesture_speed_mm_s:g}')
     motor_speeds = [common_speed]*4
     motor_health = [tk.StringVar(value='Waiting for feedback') for _ in range(4)]
     motors_initialized = False
@@ -379,6 +403,20 @@ def main():
     probe_ready, probe_start_raw, probe_run_button = False, None, None
     probe_window, probe_preview_button = None, None
     probe_live = tk.StringVar(value='Waiting for fresh feedback...')
+    surface_path = Path('config/tracking-surface.json')
+    tracking_surface = None
+    surface_status = tk.StringVar(value='Set the tracking radii to enable sphere fallback.')
+    try:
+        if surface_path.exists():
+            radii = json.loads(surface_path.read_text(encoding='utf-8'))
+            tracking_surface = TrackingSurface(float(radii['table_radius_mm']),
+                                               float(radii['sphere_radius_mm']), safety.table_z)
+            surface_status.set('Saved tabletop and sphere radii active.')
+            view.set_tracking_surface(tracking_surface)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        surface_status.set(f'Could not load tracking radii: {exc}')
+    table_radius = tk.StringVar(value=f'{tracking_surface.table_radius:.3f}' if tracking_surface else '')
+    sphere_radius = tk.StringVar(value=f'{tracking_surface.sphere_radius:.3f}' if tracking_surface else '')
 
     def invalidate(*_):
         nonlocal epoch, ready, probe_ready, following
@@ -416,6 +454,42 @@ def main():
                                   to=MAX_SPEED_DEG_S, increment=1, width=8)
     home_speed_entry.pack(side='right')
     editable.append(home_speed_entry)
+    acceleration_row = ttk.Frame(fixed_controls)
+    acceleration_row.pack(fill='x', pady=3)
+    ttk.Label(acceleration_row, text=f'Motor acceleration (1-{MAX_ACCELERATION})').pack(side='left')
+    acceleration_entry = ttk.Spinbox(acceleration_row, textvariable=acceleration_setting,
+                                     from_=1, to=MAX_ACCELERATION, increment=1, width=8)
+    acceleration_entry.pack(side='right')
+    editable.append(acceleration_entry)
+
+    def selected_gesture_speed():
+        try:
+            speed = float(gesture_speed_setting.get())
+            if MIN_GESTURE_SPEED <= speed <= MAX_GESTURE_SPEED:
+                return speed
+        except ValueError:
+            pass
+        raise ValueError(f'Use a gesture distance speed from {MIN_GESTURE_SPEED:g} to {MAX_GESTURE_SPEED:g} mm/s.')
+
+    def update_gesture_speed(*_):
+        nonlocal gesture_speed_mm_s
+        try:
+            gesture_speed_mm_s = selected_gesture_speed()
+        except ValueError:
+            pass  # Keep the last valid value while the entry is being edited.
+
+    gesture_speed_row = ttk.Frame(fixed_controls)
+    gesture_speed_row.pack(fill='x', pady=3)
+    ttk.Label(gesture_speed_row, text='Gesture distance speed (mm/s)').pack(side='left')
+    ttk.Spinbox(gesture_speed_row, textvariable=gesture_speed_setting, from_=MIN_GESTURE_SPEED,
+                to=MAX_GESTURE_SPEED, increment=5, width=8).pack(side='right')
+    gesture_speed_setting.trace_add('write', update_gesture_speed)
+
+    def selected_acceleration():
+        try:
+            return validate_acceleration(int(acceleration_setting.get()))
+        except ValueError:
+            raise ValueError(f'Use a whole-number acceleration from 1 to {MAX_ACCELERATION}') from None
     ttk.Label(controls, text="1. Select a table dot (or copy the live beam).\n2. Set direction; height is automatic by default.\n3. Calculate red preview, then Start.",
               justify="left").pack(anchor="w", pady=6)
     form = ttk.Frame(controls)
@@ -515,13 +589,14 @@ def main():
         try:
             speed = float(common_speed.get())
             speed_to_raw(speed, arm.counts)
+            acceleration = selected_acceleration()
         except ValueError as exc:
             status.set(str(exc))
             return
         busy = True
         ready = False  # Preview staleness checks must not cancel an active move.
         stop.clear()
-        commands.put(("start", {'speed_deg_s': speed}, epoch))
+        commands.put(("start", {'speed_deg_s': speed, 'acceleration': acceleration}, epoch))
         status.set(f'Starting direct IK movement at {speed:g} degrees/s...')
 
     start_button = ttk.Button(controls, text="START MOVING toward red pose", command=start, state="disabled")
@@ -532,16 +607,19 @@ def main():
         if busy or calculating or closing or not thread.is_alive():
             return
         try:
+            selected_gesture_speed()
             d = float(distance.get())
             angle = float(tilt.get())
             elevation = angle if reference.get() == 'From table' else 90-angle
             source = float(azimuth.get())
             speed = float(common_speed.get())
             speed_to_raw(speed, arm.counts)
+            acceleration = selected_acceleration()
             if not all(map(math.isfinite, (d, elevation, source))) or d <= safety.floor_clearance or not 0 < elevation <= 90:
                 raise ValueError('Set camera-target distance above floor clearance and tilt in (0, 90].')
             values = {'distance_mm': d, 'elevation': elevation,
-                      'azimuth': camera_side_to_beam(source), 'auto_angles': auto_angles.get(), 'speed_deg_s': speed}
+                      'azimuth': camera_side_to_beam(source), 'auto_angles': auto_angles.get(), 'speed_deg_s': speed,
+                      'acceleration': acceleration}
         except (ValueError, TypeError) as exc:
             status.set(str(exc))
             return
@@ -550,12 +628,64 @@ def main():
         busy = following = True
         stop.clear()
         commands.put(('follow', values, epoch))
-        movement_info.set(f'FOLLOWING at {speed:g}°/s, fixed distance {d:g} mm. STOP / Space / Escape holds.')
+        movement_info.set(f'FOLLOWING at {speed:g}°/s, preferred distance {d:g} mm. STOP / Space / Escape holds.')
         status.set('Finger following enabled. Missing fingers retain the last safe goal; reacquisition resumes automatically.')
 
     follow_button = ttk.Button(fixed_controls, text='START FINGER FOLLOW', command=start_follow)
     follow_button.pack(fill='x', pady=3)
-    ttk.Label(controls, text='Finger follow uses the distance and angles above.\nMissing finger: keep last safe goal; return to resume automatically.\nSTOP FINGER FOLLOW / Space / Escape ends tracking.', wraplength=420).pack(anchor='w', pady=4)
+    ttk.Label(controls, text='Hold a fist to move closer or an open palm to move farther. Point to follow without changing distance.\nFinger follow tries the set distance first, then nearby distances if needed.\nSTOP FINGER FOLLOW / Space / Escape ends tracking.', wraplength=420).pack(anchor='w', pady=4)
+    ttk.Label(controls, text='Hold a V sign while aiming down to look level, then point to keep following.',
+              wraplength=420).pack(anchor='w', pady=4)
+
+    def save_surface(capture_live=False):
+        nonlocal tracking_surface
+        if busy or calculating or closing:
+            return
+        try:
+            if capture_live:
+                if view.raw is None or time.monotonic()-view.last_read > .5:
+                    raise ValueError('Wait for a fresh encoder reading.')
+                hit = table_observation(arm, view.raw, safety.table_z,
+                                        enforce_limits=False)['table_hit_mm']
+                if hit is None:
+                    raise ValueError('Aim the camera toward the tabletop first.')
+                radius = math.hypot(*hit[:2])
+            else:
+                radius = float(table_radius.get())
+            sphere = float(sphere_radius.get()) if sphere_radius.get().strip() else radius
+            updated = TrackingSurface(radius, sphere, safety.table_z)
+            draft = surface_path.with_suffix('.tmp')
+            draft.write_text(json.dumps({'table_radius_mm': radius, 'sphere_radius_mm': sphere},
+                                        indent=2)+'\n', encoding='utf-8')
+            draft.replace(surface_path)
+        except (OSError, ValueError) as exc:
+            surface_status.set(f'Tracking radii unchanged. {exc}')
+            return
+        tracking_surface = updated
+        table_radius.set(f'{radius:.3f}')
+        sphere_radius.set(f'{sphere:.3f}')
+        view.set_tracking_surface(updated)
+        finger_target.update(None)
+        if alignment is not None:
+            alignment.tracking_surface = updated
+            alignment.update_finger()
+        surface_status.set(f'Table radius {radius:.1f} mm, sphere radius {sphere:.1f} mm. Saved.')
+
+    surface_controls = ttk.LabelFrame(controls, text='Finger tracking surface')
+    surface_controls.pack(fill='x', pady=5)
+    for label, var in (('Table radius (mm)', table_radius), ('Sphere radius (mm)', sphere_radius)):
+        row = ttk.Frame(surface_controls)
+        row.pack(fill='x', padx=5, pady=2)
+        ttk.Label(row, text=label).pack(side='left')
+        entry = ttk.Entry(row, textvariable=var, width=10)
+        entry.pack(side='right')
+        editable.append(entry)
+    for label, command in (('Set table radius from live aim', lambda: save_surface(True)),
+                           ('Apply and save radii', save_surface)):
+        button = ttk.Button(surface_controls, text=label, command=command)
+        button.pack(fill='x', padx=5, pady=2)
+        editable.append(button)
+    ttk.Label(surface_controls, textvariable=surface_status, wraplength=400).pack(anchor='w', padx=5, pady=2)
     torque_row = ttk.Frame(controls)
     torque_row.pack(fill="x", pady=5)
 
@@ -629,7 +759,7 @@ def main():
             try:
                 speed = float(home_speed.get())
                 speed_to_raw(speed, arm.counts)
-                data = {'speed_deg_s': speed}
+                data = {'speed_deg_s': speed, 'acceleration': selected_acceleration()}
             except ValueError as exc:
                 status.set(str(exc))
                 return
@@ -692,10 +822,11 @@ def main():
             if busy or calculating:
                 return
             try:
-                data = ((ident, float(motor_targets[ident-1].get()), float(motor_speeds[ident-1].get()))
+                data = ((ident, float(motor_targets[ident-1].get()), float(motor_speeds[ident-1].get()),
+                         selected_acceleration())
                         if action == 'manual_move' else (ident, float(motor_speeds[ident-1].get())))
-            except ValueError:
-                status.set('Enter numeric motor angles and speeds.')
+            except ValueError as exc:
+                status.set(str(exc))
                 return
             invalidate()
             stop.clear()
@@ -781,10 +912,11 @@ def main():
             return True
         def finger_updated(ray):
             view.set_index_finger(ray)
-            finger_target.update(ray)
+            finger_target.update(ray, tracking_surface)
         alignment = AlignmentWindow(root, arm, safety.table_z, request_sample,
                                     view.set_calibration, view.set_calibration_test, stop_callback=halt,
                                     on_finger=finger_updated)
+        alignment.tracking_surface = tracking_surface
         bind_keys(alignment.window)
         if args.calibration:
             alignment.load_path(args.calibration)
@@ -878,6 +1010,16 @@ def main():
                 kind, value = events.get_nowait()
             except queue.Empty:
                 break
+            if kind == 'follow_distance':
+                if following and value['token'] == epoch:
+                    applying_substitution = True
+                    try:
+                        distance.set(f"{value['distance']:g}")
+                    finally:
+                        applying_substitution = False
+                    gesture = {'fist': 'Fist', 'open_palm': 'Open palm'}.get(value['gesture'], 'Gesture released')
+                    status.set(f"{gesture} · preferred distance {value['distance']:g} mm")
+                continue
             if kind == 'follow_status':
                 if following and value['token'] == epoch:
                     status.set(value['message'])
@@ -888,10 +1030,23 @@ def main():
             if kind == 'follow_plan':
                 if following and value['token'] == epoch:
                     p = value['plan']
-                    view.set_target(p['table_target_mm'])
+                    if p.get('look_forward'):
+                        view.set_target(None)
+                        view.set_goal(p['end'])
+                        status.set('V sign accepted. Tracking resumes automatically at level.')
+                        movement_info.set(f"RAISING TO LEVEL · beam azimuth {p['beam_azimuth_deg']:.1f}°.")
+                        latched_fault = None
+                        continue
+                    point = p['tracking_target_mm']
+                    view.set_target(point)
                     view.set_goal(p['end'])
-                    movement_info.set(f"FOLLOWING: table ({p['table_target_mm'][0]:.1f}, {p['table_target_mm'][1]:.1f}) mm; "
-                                      f"distance {p['camera_target_distance_mm']:.1f} mm; {p['speed_deg_s']:g} degrees/s. STOP / Space / Escape holds.")
+                    preferred = p['preferred_camera_target_distance_mm']
+                    planned = p['camera_target_distance_mm']
+                    distance_text = f'distance {planned:.1f} mm'
+                    if not math.isclose(planned, preferred):
+                        distance_text += f' (set {preferred:g} mm)'
+                    movement_info.set(f"FOLLOWING: {p['tracking_surface']} ({point[0]:.1f}, {point[1]:.1f}, {point[2]:.1f}) mm; "
+                                      f"{distance_text}; {p['speed_deg_s']:g} degrees/s. STOP / Space / Escape holds.")
                     latched_fault = None
                 continue
             if kind == 'camera_sample':

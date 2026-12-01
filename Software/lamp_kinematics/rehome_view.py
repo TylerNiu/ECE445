@@ -20,7 +20,8 @@ class RehomeWindow:
                   '2. Place selected joints in their physical HOME pose: all links straight UP,\n'
                   '   head in line with the arm, base facing its original forward direction.\n'
                   '3. Read the pose, review the new encoder references, then save.\n'
-                  'Saving changes software calibration only; it does not move or lock motors.',
+                  'Saving updates software HOME and the selected servos’ stored position limits.\n'
+                  'Keep joints supported and free while their limits are written.',
                   wraplength=690).pack(anchor='w', pady=5)
         row = ttk.Frame(area)
         row.pack(fill='x', pady=5)
@@ -68,13 +69,15 @@ class RehomeWindow:
             self.candidate = data
             lines = [f"ID{i+1}: old HOME {old:4d} → new HOME {new:4d}  (shift {delta:+d} counts)"
                      for i, (old, new, delta) in enumerate(zip(data['old_home_raw'], data['new_home_raw'], data['delta_raw']))]
+            lines.extend(f"ID{i+1}: firmware limits {data['safe_min_raw'][i]}..{data['safe_max_raw'][i]}"
+                         for i, selected in enumerate(data['selected']) if selected)
             if data['limits_clipped_at_encoder_boundary']:
                 lines.append('Some safe ranges shrink at encoder 0/4095; no wraparound is enabled.')
             self.info.set('\n'.join(lines))
             self.save_button.config(state='normal')
         elif kind == 'rehome_saved':
             self.changed()
-            self.info.set('HOME corrected. No motor movement was commanded.\nBackup: '+data['backup'])
+            self.info.set('HOME saved and firmware limits verified.\nBackup: '+data['backup'])
         else:
             self.info.set(str(data))
             self.changed()

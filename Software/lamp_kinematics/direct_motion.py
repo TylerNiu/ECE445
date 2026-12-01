@@ -5,7 +5,7 @@ import time
 from .motion import MAX_LOAD, MAX_TEMP_C, POSITION_TOLERANCE_RAW, completion_result
 from .servo_bus import ServoFault
 from .servo_routes import require_verified_route
-from .motor_speed import DEFAULT_SPEED_DEG_S, MAX_SPEED_RAW, speed_to_raw
+from .motor_speed import DEFAULT_SPEED_DEG_S, MAX_SPEED_RAW, speed_to_raw, DEFAULT_ACCELERATION, validate_acceleration
 
 SPEED_DEG_S = DEFAULT_SPEED_DEG_S
 SPEED_RAW = speed_to_raw(SPEED_DEG_S)
@@ -74,7 +74,8 @@ def hold_direct(bus, arm, monitor, skip_ids=()):
     return '; '.join(results)
 
 
-def execute_direct(bus, arm, plan, stop, report, telemetry, safety, monitor, speed_raw=SPEED_RAW):
+def execute_direct(bus, arm, plan, stop, report, telemetry, safety, monitor, speed_raw=SPEED_RAW, *, acceleration=DEFAULT_ACCELERATION):
+    validate_acceleration(acceleration)
     if not isinstance(speed_raw, int) or not 1 <= speed_raw <= MAX_SPEED_RAW:
         raise ValueError('Invalid supervised movement speed')
     if stop.is_set():
@@ -104,7 +105,7 @@ def execute_direct(bus, arm, plan, stop, report, telemetry, safety, monitor, spe
     safety.validate_raw_transition(actual, previous, end)
     start_c, end_c = arm.continuous_raw(start), arm.continuous_raw(end)
     nominal = max(map(abs, arm.raw_deltas(end, start)))/speed_raw
-    report('command '+json.dumps({'start_raw': start, 'goal_raw': end, 'speed_raw': speed_raw}))
+    report('command '+json.dumps({'start_raw': start, 'goal_raw': end, 'speed_raw': speed_raw, 'acceleration': acceleration}))
     started, retain = False, False
     fault = None
     try:
@@ -112,7 +113,7 @@ def execute_direct(bus, arm, plan, stop, report, telemetry, safety, monitor, spe
             if stop.is_set():
                 return
             started = True
-            bus.position(ident, goal, speed=speed_raw)
+            bus.position(ident, goal, speed=speed_raw, acceleration=acceleration)
             if int.from_bytes(bus.read(ident, 42, 2), 'little') != goal:
                 raise ServoFault(f'ID{ident}: goal readback does not match commanded position', ident)
             if not stop.is_set() and not torque[ident-1]:

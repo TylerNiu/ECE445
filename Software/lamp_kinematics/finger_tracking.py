@@ -1,4 +1,4 @@
-"""Read-only, frame/encoder-aligned index-tip projection onto the table."""
+"""Read-only, frame/encoder-aligned index-tip projection."""
 import math
 
 from .camera_calibration import moving_camera_ray
@@ -19,7 +19,7 @@ def pose_at(samples, captured_at, max_gap=.25):
     return nearest[1]
 
 
-def project_fingertip(calibration, arm, samples, detection, image_size, rotation, captured_at, now):
+def project_fingertip(calibration, arm, samples, detection, image_size, rotation, captured_at, now, *, surface=None):
     if not calibration or not (calibration.get('homography') or calibration.get('pixel_to_head_ray')):
         raise ValueError('Load the saved camera alignment first')
     state = detection.get('state', 'unavailable')
@@ -35,5 +35,7 @@ def project_fingertip(calibration, arm, samples, detection, image_size, rotation
             -.5 <= v <= n-.5 for v, n in zip(pixel, image_size)):
         raise ValueError('Invalid index fingertip pixel')
     raw = pose_at(samples, captured_at)
-    ray = moving_camera_ray(calibration, arm, raw, pixel)
-    return {**ray, 'pixel': list(pixel), 'captured_at': captured_at}
+    ray = moving_camera_ray(calibration, arm, raw, pixel, surface=surface)
+    gesture = detection.get('gesture') if detection.get('source') == 'landmark' else None
+    return {**ray, 'pixel': list(pixel), 'captured_at': captured_at,
+            'gesture': gesture if gesture in ('fist', 'open_palm', 'victory') else None}

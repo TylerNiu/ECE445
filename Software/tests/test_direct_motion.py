@@ -45,7 +45,7 @@ class DirectMotionTests(unittest.TestCase):
     def test_written_goal_must_read_back_before_continuing(self):
         class BadReadback(DirectPlant):
             broken = False
-            def position(self, ident, raw, speed=10):
+            def position(self, ident, raw, speed=10, *, acceleration=1):
                 super().position(ident, raw, speed)
                 self.broken = True
             def read(self, ident, address, length):

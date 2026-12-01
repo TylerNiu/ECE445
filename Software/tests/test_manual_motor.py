@@ -25,7 +25,7 @@ class Bus:
             return self.raw[ident-1].to_bytes(2, 'little')
         raise AssertionError((address, count))
 
-    def position(self, ident, raw, speed=10):
+    def position(self, ident, raw, speed=10, *, acceleration=1):
         self.writes.append((ident, raw, speed))
 
 

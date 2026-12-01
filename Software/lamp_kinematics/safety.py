@@ -12,26 +12,32 @@ class SafetyViolation(ValueError):
 
 
 def sub(a, b):
-    return tuple(x-y for x, y in zip(a, b))
+    return a[0]-b[0], a[1]-b[1], a[2]-b[2]
 
 
 def dot(a, b):
-    return sum(x*y for x, y in zip(a, b))
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 
 
 def point_segment_distance(p, a, b):
     v = sub(b, a)
-    vv = dot(v, v)
-    t = max(0., min(1., dot(sub(p, a), v)/vv)) if vv > 1e-15 else 0.
-    return math.dist(p, tuple(x+t*y for x, y in zip(a, v)))
+    return _point_direction_distance(p, a, v, dot(v, v))
+
+
+def _point_direction_distance(point, origin, direction, length_squared):
+    t = (max(0., min(1., dot(sub(point, origin), direction)/length_squared))
+         if length_squared > 1e-15 else 0.)
+    x, y, z = origin
+    dx, dy, dz = direction
+    return math.dist(point, (x+t*dx, y+t*dy, z+t*dz))
 
 
 def segment_distance(a, b, c, d):
     """Exact minimum distance for finite 3D segments, including parallel cases."""
-    distance = min(point_segment_distance(a, c, d), point_segment_distance(b, c, d),
-                   point_segment_distance(c, a, b), point_segment_distance(d, a, b))
     u, v, w = sub(b, a), sub(d, c), sub(a, c)
     aa, bb, cc = dot(u, u), dot(u, v), dot(v, v)
+    distance = min(_point_direction_distance(a, c, v, cc), _point_direction_distance(b, c, v, cc),
+                   _point_direction_distance(c, a, u, aa), _point_direction_distance(d, a, u, aa))
     dd, ee = dot(u, w), dot(v, w)
     denominator = aa*cc-bb*bb
     if denominator > 1e-12 * max(aa*cc, 1):
