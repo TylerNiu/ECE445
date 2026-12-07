@@ -10,6 +10,11 @@ from libcamera import controls
 from picamera2 import Picamera2
 from fingertip_flow import FingertipFlow
 from distance_gesture import distance_gesture
+from hand_target import HandLock, landmark_xy, palm_center, tracking_point, visible
+
+
+def image_pixel(point):
+    return [point[0]*640-.5, point[1]*480-.5]
 
 
 def main():
@@ -19,18 +24,31 @@ def main():
     parser.add_argument('--rotate', type=int, choices=(0, 180), default=180)
     parser.add_argument('--flip-horizontal', action='store_true',
                         help='Correct a left-to-right reflected camera feed before detection')
-    parser.add_argument('--hand-model', help='Enable index-tip detection using this HandLandmarker task')
+    models = parser.add_mutually_exclusive_group()
+    models.add_argument('--hand-model', help='Enable index-tip detection using this HandLandmarker task')
+    models.add_argument('--gesture-model', help='Enable index-tip and thumb gestures with this GestureRecognizer task')
+    parser.add_argument('--brightness-gestures', action='store_true',
+                        help='Use open palm and closed fist for lamp brightness instead of thumb distance gestures')
     args = parser.parse_args()
+    if args.brightness_gestures and not args.gesture_model:
+        parser.error('--brightness-gestures requires --gesture-model')
     detector = None
     flow = FingertipFlow()
-    if args.hand_model:
+    hand_lock = HandLock()
+    if args.hand_model or args.gesture_model:
         import mediapipe as mp
-        detector = mp.tasks.vision.HandLandmarker.create_from_options(
-            mp.tasks.vision.HandLandmarkerOptions(
-                base_options=mp.tasks.BaseOptions(model_asset_path=args.hand_model),
-                running_mode=mp.tasks.vision.RunningMode.VIDEO, num_hands=2,
-                min_hand_detection_confidence=.6, min_hand_presence_confidence=.6,
-                min_tracking_confidence=.6))
+        options = dict(base_options=mp.tasks.BaseOptions(model_asset_path=args.gesture_model or args.hand_model),
+                       running_mode=mp.tasks.vision.RunningMode.VIDEO, num_hands=2,
+                       min_hand_detection_confidence=.6, min_hand_presence_confidence=.6,
+                       min_tracking_confidence=.6)
+        if args.gesture_model:
+            detector = mp.tasks.vision.GestureRecognizer.create_from_options(
+                mp.tasks.vision.GestureRecognizerOptions(**options))
+            detect = detector.recognize_for_video
+        else:
+            detector = mp.tasks.vision.HandLandmarker.create_from_options(
+                mp.tasks.vision.HandLandmarkerOptions(**options))
+            detect = detector.detect_for_video
     camera = Picamera2()
     camera.configure(camera.create_video_configuration(main={'size': (640, 480), 'format': 'RGB888'},
                      controls={'FrameRate': 10, 'AfMode': controls.AfModeEnum.Continuous}))
@@ -60,7 +78,9 @@ def main():
                                    'rotation_deg': args.rotate, 'mirrored': False, 'autofocus': 'continuous',
                                    'lens_position': data['lens_position'],
                                    'frame_id': data['id'], 'index_fingertip': data['tip'],
-                                   'distance_gestures': detector is not None,
+                                   'distance_gestures': bool(args.gesture_model and not args.brightness_gestures),
+                                   'thumb_distance_gestures': bool(args.gesture_model and not args.brightness_gestures),
+                                   'brightness_gestures': args.brightness_gestures,
                                    'victory_gesture': detector is not None,
                                    'frame_age_ms': 1000*(time.monotonic()-data['capture_at']) if data['capture_at'] else None,
                                    'capture_state': 'idle' if data['jpeg'] is None else 'stale' if data['capture_at'] is None or time.monotonic()-data['capture_at'] > 2 else 'ready',
@@ -121,35 +141,47 @@ def main():
             if detector:
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                result = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb),
-                                                   time.monotonic_ns()//1_000_000)
+                result = detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb),
+                                time.monotonic_ns()//1_000_000)
                 hands = result.hand_landmarks
-                tip = {'state': 'no_hand' if not hands else 'multiple_hands'}
-                if len(hands) == 1:
-                    gesture = distance_gesture(result.hand_world_landmarks[0]) if result.hand_world_landmarks else None
-                    point = hands[0][8]
-                    if gesture:
-                        palm = [hands[0][i] for i in (0, 5, 9, 13, 17)]
-                        x = sum(p.x for p in palm)/len(palm)
-                        y = sum(p.y for p in palm)/len(palm)
-                    else:
-                        x, y = point.x, point.y
-                    if 0 <= x <= 1 and 0 <= y <= 1:
-                        pixel = [x*640-.5, y*480-.5]
-                        joint = hands[0][7]
-                        if gesture == 'fist' or not (0 <= point.x <= 1 and 0 <= point.y <= 1):
-                            flow.reset()
+                handedness = [row[0].category_name if row else None for row in result.handedness]
+                prior = hand_lock.track
+                flow_pixel = None
+                if not hands and prior is not None and flow.tip is not None:
+                    old_tip = flow.tip.tolist()
+                    flow_pixel = flow.track(gray, capture_at)
+                    if flow_pixel is not None:
+                        hand_lock.advance(((flow_pixel[0]-old_tip[0])/640,
+                                           (flow_pixel[1]-old_tip[1])/480), capture_at)
+                selected = hand_lock.select(hands, capture_at, handedness)
+                if flow_pixel is None and prior is not None and capture_at-prior[4] > hand_lock.loss_seconds:
+                    flow.reset()
+                tip = {'state': 'no_hand'}
+                if selected is not None:
+                    hand = hands[selected]
+                    categories = result.gestures if args.gesture_model else []
+                    world = result.hand_world_landmarks
+                    gesture = distance_gesture(world[selected] if selected < len(world) else [],
+                                               categories[selected] if selected < len(categories) else (),
+                                               brightness=args.brightness_gestures)
+                    target, target_source = tracking_point(hand)
+                    index = landmark_xy(hand[8])
+                    joint = landmark_xy(hand[7])
+                    index_pixel = image_pixel(index) if visible(index) else None
+                    if target is not None:
+                        pixel = image_pixel((palm_center(hand) or target) if gesture else target)
+                        if index_pixel is not None and visible(joint) and gesture not in (
+                                'thumb_up', 'thumb_down', 'closed_fist'):
+                            flow.confirm(gray, index_pixel, image_pixel(joint), capture_at)
                         else:
-                            flow.confirm(gray, [point.x*640-.5, point.y*480-.5],
-                                         [joint.x*640-.5, joint.y*480-.5], capture_at)
-                        tip = {'state': 'found', 'pixel': pixel, 'source': 'landmark', 'gesture': gesture}
+                            flow.reset()
+                        tip = {'state': 'found', 'pixel': pixel, 'source': 'landmark',
+                               'index_pixel': index_pixel, 'tracking_pixel': image_pixel(target),
+                               'tracking_source': target_source, 'gesture': gesture}
                     else:
                         flow.reset()
-                        tip = {'state': 'no_hand'}
-                elif not hands:
-                    pixel = flow.track(gray, capture_at)
-                    if pixel is not None:
-                        tip = {'state': 'found', 'pixel': pixel, 'source': 'optical_flow'}
+                elif flow_pixel is not None:
+                    tip = {'state': 'found', 'pixel': flow_pixel, 'source': 'optical_flow'}
                 else:
                     flow.reset()
             ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 88])

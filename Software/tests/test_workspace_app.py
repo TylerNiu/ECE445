@@ -28,7 +28,7 @@ class WorkspaceAppTests(unittest.TestCase):
 
     def test_follow_requires_button_and_passes_fixed_distance_and_angles(self):
         arm = workspace_app.Arm.load()
-        calls, failures, stopped = [], [], []
+        calls, failures, stopped, edits = [], [], [], []
         class Bus:
             def __init__(self, port): pass
             def feedback(self, ident):
@@ -39,6 +39,7 @@ class WorkspaceAppTests(unittest.TestCase):
             def close(self): pass
         def follow(bus, arm, safety, monitor, target, settings, stop, *args, **kw):
             calls.append(settings)
+            edits.append(kw['sphere_distance_edit'])
             stopped.append(stop.wait(2))
         class Root(tk.Tk):
             def __init__(self):
@@ -53,6 +54,17 @@ class WorkspaceAppTests(unittest.TestCase):
                     widgets = list(descendants(self))
                     buttons = {str(w.cget('text')): w for w in widgets if isinstance(w, ttk.Button)}
                     buttons['START FINGER FOLLOW'].invoke()
+                    def edit_sphere():
+                        apply = buttons['Apply Sphere distance']
+                        field = next(w for w in apply.master.winfo_children() if isinstance(w, ttk.Entry))
+                        if str(field.cget('state')) != 'normal':
+                            failures.append('Sphere distance entry disabled during tracking')
+                        field.delete(0, 'end')
+                        field.insert(0, '175')
+                        apply.invoke()
+                        if not edits or edits[0]() is None or edits[0]()[1] != 175.:
+                            failures.append('Sphere distance edit did not reach the running session')
+                    self.after(100, edit_sphere)
                     def end_follow():
                         button = next((w for w in descendants(self) if isinstance(w, ttk.Button)
                                        and str(w.cget('text')) == 'STOP FINGER FOLLOW'), None)
@@ -71,13 +83,15 @@ class WorkspaceAppTests(unittest.TestCase):
                 os.chdir(directory)
                 with patch.object(workspace_app, 'ServoBus', Bus), patch.object(tk, 'Tk', Root), \
                      patch.object(workspace_app, 'run_follow', follow), \
-                     patch.object(workspace_app.FingerTarget, 'read', return_value=((100, 0, 0), time.monotonic())), \
+                     patch.object(workspace_app.FingerTarget, 'read', return_value=((100, 0, 0), time.monotonic(), None, 'table')), \
                      patch('sys.argv', ['workspace_app', '--port', 'TEST', '--distance-mm', '234', '--camera-side-azimuth', '0', '--speed-deg-s', '45']):
                     workspace_app.main()
             finally: os.chdir(previous)
         self.assertEqual(failures, [])
         self.assertEqual(stopped, [True])
-        self.assertEqual(calls, [{'distance_mm': 234., 'elevation': 45., 'azimuth': -180., 'auto_angles': True, 'speed_deg_s': 45., 'acceleration': 10}])
+        self.assertEqual(calls, [{'distance_mm': 234., 'sphere_distance_mm': 160., 'mode': 'table',
+                                  'elevation': 45., 'azimuth': -180., 'auto_angles': True,
+                                  'speed_deg_s': 45., 'acceleration': 10}])
 
     def test_angle_substitution_does_not_overwrite_requested_azimuth(self):
         arm = workspace_app.Arm.load()

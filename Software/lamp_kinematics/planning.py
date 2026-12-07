@@ -1,6 +1,8 @@
 """Table or elevated target and light direction -> validated joint path."""
 import math
 
+import numpy as np
+
 from .joint_limits import angle_limits
 from .model import IKError, finite, wrapped
 
@@ -25,14 +27,50 @@ def plan_look_forward(arm, safety, start_raw, cancelled):
     live = table_observation(arm, start_raw, safety.table_z)
     if live['elevation_deg'] <= 5:
         raise IKError('Aim the lamp downward before using the V sign')
-    seed = live['angles_deg']
     # At vertical, use the base's forward heading.
     pitch = live['pitch_deg']
     horizontal_pitch = 180. if math.cos(math.radians(pitch)) < -1e-9 else 0.
-    lift = wrapped(horizontal_pitch-pitch)
+    return _plan_view_pitch(arm, safety, live, horizontal_pitch, cancelled)
+
+
+def plan_desk_view(arm, safety, start_raw, previous_goal, desk_pose, table_radius, cancelled):
+    """Return to a certified pose that can see the tabletop disk."""
+    live = table_observation(arm, start_raw, safety.table_z)
+    if desk_pose is not None:
+        try:
+            return _view_path(arm, safety, live, desk_pose, previous_goal, table_radius, cancelled)
+        except ValueError:
+            pass
+
+    # If the old desk pose is unreachable from here, try pitching down
+    # without changing the current horizontal heading.
+    backwards = math.cos(math.radians(live['pitch_deg'])) < -1e-9
+    for tilt in (45., 60., 75.):
+        try:
+            return _plan_view_pitch(arm, safety, live, 180+tilt if backwards else -tilt, cancelled,
+                                    previous_goal=previous_goal, table_radius=table_radius)
+        except IKError:
+            if cancelled():
+                break
+    raise IKError('No safe path to a pose that can see the desk')
+
+
+def _view_path(arm, safety, live, end, previous_goal, table_radius, cancelled):
+    end_view = table_observation(arm, end, safety.table_z)
+    hit = end_view['table_hit_mm']
+    if table_radius is not None and (hit is None or math.hypot(*hit[:2]) > table_radius):
+        raise IKError('This pose does not see the tabletop disk')
+    safety.validate_path(live['angles_deg'], end_view['angles_deg'], cancelled=cancelled)
+    safety.validate_raw_transition(live['raw'], previous_goal, end)
+    return {'start': live['raw'], 'end': tuple(end), 'beam_azimuth_deg': end_view['azimuth_deg']}
+
+
+def _plan_view_pitch(arm, safety, live, pitch, cancelled, *, previous_goal=None, table_radius=None):
+    seed = live['angles_deg']
+    lift = wrapped(pitch-live['pitch_deg'])
     minimum, maximum = angle_limits(arm)
 
-    # Prefer the wrist alone. If it cannot level the beam, compensate with
+    # Prefer the wrist alone. If it cannot reach the pitch, compensate with
     # either the shoulder or elbow in 5-degree steps.
     candidates = [seed[:3]+(seed[3]+lift,)]
     for joint in (1, 2):
@@ -47,17 +85,13 @@ def plan_look_forward(arm, safety, start_raw, cancelled):
             candidates.append(tuple(q))
     for q in sorted(candidates, key=lambda values: sum(abs(a-b) for a, b in zip(values, seed))):
         if cancelled():
-            raise IKError('Look-forward calculation cancelled')
+            raise IKError('Camera re-aiming cancelled')
         try:
             end = arm.angles_to_raw(q)
-            angles = arm.raw_to_angles(end)
-            safety.validate_path(seed, angles, cancelled=cancelled)
-            safety.validate_raw_transition(start_raw, start_raw, end)
+            return _view_path(arm, safety, live, end, previous_goal or live['raw'], table_radius, cancelled)
         except ValueError:
             continue
-        return {'start': tuple(start_raw), 'end': end,
-                'beam_azimuth_deg': table_observation(arm, end, safety.table_z)['azimuth_deg']}
-    raise IKError('No safe level pose at the current azimuth')
+    raise IKError('No safe pitch change at the current azimuth')
 
 
 def _height_choices(arm, safety, seed, height):
@@ -99,7 +133,7 @@ def plan_table(arm, safety, start_raw, xy, elevation, azimuth, height=None, canc
 
 
 def _plan_target(arm, safety, start_raw, seed, xy, elevation, azimuth, height,
-                 cancelled, independent, distance_mm, *, target_z=None):
+                 cancelled, independent, distance_mm, *, target_z=None, previous_raw=None):
     """Try one direction with an already validated start pose and distance."""
     x, y = xy
     spatial = target_z is not None
@@ -168,7 +202,7 @@ def _plan_target(arm, safety, start_raw, seed, xy, elevation, azimuth, height,
             end_q = arm.raw_to_angles(end_raw)
             proof = safety.validate_path(seed, end_q, cancelled=cancelled)
             if independent:
-                safety.validate_raw_transition(start_raw, start_raw, end_raw)
+                safety.validate_raw_transition(start_raw, start_raw if previous_raw is None else previous_raw, end_raw)
             safety.validate_raw_transition(end_raw, end_raw, end_raw)
             actual = table_observation(arm, end_raw, safety.table_z)
             hit = actual["table_hit_mm"]
@@ -243,6 +277,108 @@ def plan_spatial(arm, safety, start_raw, point, elevation, azimuth, *, distance_
     distance_mm = _fixed_distance(safety, None, distance_mm)
     return _plan_target(arm, safety, start_raw, seed, (x, y), elevation, azimuth,
                        None, cancelled, independent, distance_mm, target_z=z)
+
+
+def _sphere_pitch_samples(arm, seed, limits, radius, height, reach, live_pitch):
+    """Sample the full circle plus angles that leave a joint at its measured angle."""
+    a, b, _ = arm.lengths
+    _, shoulder, elbow, wrist = map(math.radians, arm.geometric_angles(seed))
+    samples = [live_pitch]
+
+    def add_circle_hits(r, z, orbit, separation, shift=0.):
+        center = math.hypot(r, z)
+        if center < 1e-9 or orbit < 1e-9:
+            return
+        cosine = (center*center+orbit*orbit-separation*separation)/(2*center*orbit)
+        if abs(cosine) <= 1:
+            center_angle = math.atan2(z, r)-shift
+            delta = math.acos(cosine)
+            samples.extend(wrapped(math.degrees(p)) for p in (center_angle-delta, center_angle+delta))
+
+    elbow_angles = (elbow, 0., *(math.radians(limit[2]+arm.geometry_offsets[2]) for limit in limits))
+    for angle in elbow_angles:
+        wrist_radius = math.sqrt(a*a+b*b+2*a*b*math.cos(angle))
+        add_circle_hits(radius, height, reach, wrist_radius)
+    combined_r, combined_z = reach+b*math.cos(wrist), -b*math.sin(wrist)
+    combined_radius, shift = math.hypot(combined_r, combined_z), math.atan2(combined_z, combined_r)
+    for yaw_sign in (1., -1.):
+        add_circle_hits(radius-yaw_sign*a*math.cos(shoulder), height-a*math.sin(shoulder), reach, b)
+        add_circle_hits(radius, height, combined_radius, a, yaw_sign*shift)
+    return np.append(np.arange(-180., 180., .5), samples)
+
+
+def plan_sphere_min_travel(arm, safety, start_raw, point, azimuth, *, distance_mm,
+                           auto_angles, cancelled=None, previous_raw=None):
+    """Find the least joint travel over sampled beam pitches at a fixed distance."""
+    x, y, z = finite(point, 3)
+    azimuth, = finite((azimuth,), 1)
+    if z <= safety.table_z or distance_mm is None:
+        raise IKError('Sphere aiming needs an elevated target and a camera-target distance')
+    distance = _fixed_distance(safety, None, distance_mm)
+    seed = arm.raw_to_angles(start_raw)
+    safety.check_pose(seed)
+    live = arm.forward(seed)
+    radius = math.hypot(x, y)
+    bearing = math.degrees(math.atan2(y, x)) if radius > 1e-7 else live['yaw_deg'] if auto_angles else azimuth
+    bearing_rad = math.radians(bearing)
+    beam = live['direction']
+    live_pitch = math.degrees(math.atan2(beam[2], beam[0]*math.cos(bearing_rad)+beam[1]*math.sin(bearing_rad)))
+    limits = angle_limits(arm)
+    shoulder_length, elbow_length, head_length = arm.lengths
+    reach = distance+head_length
+    pitches = _sphere_pitch_samples(arm, seed, limits, radius, z-arm.height, reach, live_pitch)
+    direction_azimuths = np.where(np.abs(pitches) <= 90., bearing, wrapped(bearing+180.))
+    tilts = np.where(np.abs(pitches) <= 90., -pitches, pitches-np.copysign(180., pitches))
+
+    # Rank encoder travel for both base and elbow branches together. Full FK,
+    # collision and path checks are reserved for the best-ranked directions.
+    pitch = np.deg2rad(pitches)[None, None, :]
+    yaw_sign = np.array([1., -1.])[:, None, None]
+    elbow_sign = np.array([1., -1.])[None, :, None]
+    wrist_r = yaw_sign*(radius-reach*np.cos(pitch))
+    wrist_z = z-arm.height-reach*np.sin(pitch)
+    cosine = (wrist_r*wrist_r+wrist_z*wrist_z-shoulder_length**2-elbow_length**2)/(2*shoulder_length*elbow_length)
+    elbow = elbow_sign*np.arccos(np.clip(cosine, -1., 1.))
+    shoulder = np.arctan2(wrist_z, wrist_r)-np.arctan2(
+        elbow_length*np.sin(elbow), shoulder_length+elbow_length*np.cos(elbow))
+    head = np.where(yaw_sign > 0, pitch, np.pi-pitch)-shoulder-elbow
+    yaw = np.deg2rad([bearing, wrapped(bearing+180.)])[:, None, None]
+    angles = np.rad2deg(np.stack(np.broadcast_arrays(yaw, shoulder, elbow, head), axis=-1))
+    angles -= arm.geometry_offsets
+    low, high = map(np.asarray, limits)
+    middle = (low+high)/2
+    angles = middle+(angles-middle+180.) % 360.-180.
+    raw = np.asarray(arm.home)+np.asarray(arm.signs)*(angles-arm.home_angles)*arm.counts/360
+    within_limits = np.all((raw >= np.asarray(arm.low)-1e-8) & (raw <= np.asarray(arm.high)+1e-8), axis=-1)
+    valid = within_limits & (np.abs(cosine) <= 1+1e-10) & (z-distance*np.sin(pitch) > safety.table_z+safety.floor_clearance)
+    if not auto_angles:
+        aligned = np.abs((direction_azimuths-azimuth+180.) % 360.-180.) <= 1e-6
+        valid &= aligned | (np.abs(tilts) == 90.)
+    moves = np.abs(np.rint(raw)-arm.continuous_raw(start_raw))
+    totals = np.where(valid, moves.sum(axis=-1), np.inf)
+    least = totals.min(axis=(0, 1))
+    peak = np.where(valid & (totals == least), moves.max(axis=-1), np.inf).min(axis=(0, 1))
+    best, best_score = None, (math.inf, math.inf)
+    for index in np.lexsort((peak, least)):
+        if cancelled and cancelled():
+            raise IKError('Sphere aim calculation cancelled')
+        if (least[index], peak[index]) >= best_score:
+            break
+        try:
+            plan = _plan_target(arm, safety, start_raw, seed, (x, y), float(tilts[index]),
+                                float(direction_azimuths[index]), None, cancelled, True, distance,
+                                target_z=z, previous_raw=previous_raw)
+        except IKError:
+            continue
+        travel = tuple(map(abs, arm.raw_deltas(plan['end'], start_raw)))
+        score = (sum(travel), max(travel))
+        if score < best_score:
+            best, best_score = plan, score
+    if best is None:
+        raise IKError(f'No safe Sphere aim at {distance:g} mm')
+    best['selection_policy'] = 'minimum total joint travel across sampled sphere aims'
+    best['search_resolution_deg'] = .5
+    return best
 
 
 def _plan_auto(arm, safety, start_raw, xy, elevation, azimuth, height, cancelled,

@@ -15,15 +15,17 @@ class TrackingSurface:
         if not math.isfinite(self.table_z):
             raise ValueError('Invalid tabletop height.')
 
-    def intersect(self, origin, direction):
-        """Use the table disk first, then the nearest forward upper-sphere hit."""
+    def intersect(self, origin, direction, mode=None):
+        """Project onto the selected surface, or try the table first by default."""
         x, y, z = origin
         dx, dy, dz = direction  # Calibrated unit ray.
-        if dz < -1e-6 and z > self.table_z:
+        if mode != 'sphere' and dz < -1e-6 and z > self.table_z:
             t = (self.table_z-z)/dz
             point = (x+t*dx, y+t*dy, self.table_z)
             if math.hypot(*point[:2]) <= self.table_radius + 1e-8:
                 return point, 'table'
+        if mode == 'table':
+            raise ValueError('Finger ray misses the tabletop disk')
 
         height = z-self.table_z
         b = x*dx + y*dy + height*dz
@@ -35,4 +37,5 @@ class TrackingSurface:
                 hit_z = z+t*dz
                 if t > 1e-6 and hit_z > self.table_z+1e-6:
                     return (x+t*dx, y+t*dy, hit_z), 'sphere'
-        raise ValueError('Finger ray misses the tabletop disk and upper sphere')
+        raise ValueError('Finger ray misses the upper sphere' if mode == 'sphere'
+                         else 'Finger ray misses the tabletop disk and upper sphere')

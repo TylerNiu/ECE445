@@ -20,10 +20,10 @@ from .finger_tracking import project_fingertip
 
 
 def target_label(ray):
-    if ray.get('gesture') == 'fist':
-        return 'Fist center'
-    if ray.get('gesture') == 'open_palm':
-        return 'Open palm center'
+    if ray.get('gesture') == 'thumb_up':
+        return 'Thumbs up'
+    if ray.get('gesture') == 'thumb_down':
+        return 'Thumbs down'
     if ray.get('gesture') == 'victory':
         return 'V sign'
     return 'Index tip (optical flow)' if ray['source'] == 'optical_flow' else 'Index tip'
@@ -36,6 +36,7 @@ class AlignmentWindow:
         self.on_finger = on_finger or (lambda ray: None)
         self.finger_ray = None
         self.tracking_surface = None
+        self.surface_mode = None
         self.window = tk.Toplevel(parent)
         self.window.title('Lamp — four-mark camera alignment')
         self.window.geometry(f'1180x790+{640 if parent.winfo_screenwidth() >= 1820 else 0}+30')
@@ -242,11 +243,14 @@ class AlignmentWindow:
             ray = project_fingertip(self.session, self.arm, list(self.samples), detection,
                                    self.latest.size, self.frame_meta.get('X-Rotation-Deg'),
                                    self.frame_meta.get('captured_at', 0.), time.monotonic(),
-                                   surface=self.tracking_surface)
+                                   surface=self.tracking_surface, surface_mode=self.surface_mode)
             p = ray['point_mm']
             ray['source'] = detection.get('source', 'landmark')
             label = target_label(ray)
-            self.finger_info.set(f"{label} on {ray['surface']}: X {p[0]:.1f}, Y {p[1]:.1f}, Z {p[2]:.1f} mm (estimated).")
+            if p is None:
+                self.finger_info.set(f"{label} visible · ray misses the {ray['surface']}.")
+            else:
+                self.finger_info.set(f"{label} on {ray['surface']}: X {p[0]:.1f}, Y {p[1]:.1f}, Z {p[2]:.1f} mm (estimated).")
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             self.finger_info.set(f'Index tip: {exc}')
         changed = self.finger_ray != ray

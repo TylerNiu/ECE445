@@ -19,7 +19,8 @@ def pose_at(samples, captured_at, max_gap=.25):
     return nearest[1]
 
 
-def project_fingertip(calibration, arm, samples, detection, image_size, rotation, captured_at, now, *, surface=None):
+def project_fingertip(calibration, arm, samples, detection, image_size, rotation, captured_at, now, *,
+                      surface=None, surface_mode=None):
     if not calibration or not (calibration.get('homography') or calibration.get('pixel_to_head_ray')):
         raise ValueError('Load the saved camera alignment first')
     state = detection.get('state', 'unavailable')
@@ -35,7 +36,10 @@ def project_fingertip(calibration, arm, samples, detection, image_size, rotation
             -.5 <= v <= n-.5 for v, n in zip(pixel, image_size)):
         raise ValueError('Invalid index fingertip pixel')
     raw = pose_at(samples, captured_at)
-    ray = moving_camera_ray(calibration, arm, raw, pixel, surface=surface)
-    gesture = detection.get('gesture') if detection.get('source') == 'landmark' else None
+    ray = moving_camera_ray(calibration, arm, raw, pixel, surface=surface, surface_mode=surface_mode)
+    source = detection.get('source')
+    gesture = detection.get('gesture') if source == 'landmark' else None
+    if source == 'optical_flow':
+        gesture = 'tracking_only'
     return {**ray, 'pixel': list(pixel), 'captured_at': captured_at,
-            'gesture': gesture if gesture in ('fist', 'open_palm', 'victory') else None}
+            'gesture': gesture if gesture in ('thumb_up', 'thumb_down', 'victory', 'tracking_only') else None}

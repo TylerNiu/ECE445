@@ -5,7 +5,7 @@ import time
 
 from .direct_motion import SPEED_RAW, hold_direct
 from .model import finite, IKError
-from .planning import plan_look_forward, plan_spatial, plan_table, plan_table_auto
+from .planning import plan_desk_view, plan_look_forward, plan_sphere_min_travel, plan_table, plan_table_auto
 from .safety import SafetyViolation
 from .servo_bus import ServoFault
 from .servo_routes import require_verified_route
@@ -14,6 +14,8 @@ from .motor_speed import DEFAULT_SPEED_DEG_S, speed_to_raw, DEFAULT_ACCELERATION
 MIN_GESTURE_SPEED = 5.
 MAX_GESTURE_SPEED = 150.
 DEFAULT_GESTURE_SPEED = 50.
+DEFAULT_SPHERE_DISTANCE = 160.
+THUMB_STEPS = {'thumb_up': 20., 'thumb_down': -20.}
 
 
 class FingerTarget:
@@ -31,45 +33,52 @@ class FingerTarget:
                 self.point = self.stamp = self.first = None
                 self.count = 0
                 return
-            point = finite(ray['point_mm'], 3)
+            gesture = ray.get('gesture')
+            command = gesture == 'victory' or gesture in THUMB_STEPS
+            point = None if command or ray['point_mm'] is None else finite(ray['point_mm'], 3)
             stamp, = finite((ray['captured_at'],), 1)
             kind = ray.get('surface', 'table')
             if self.stamp is not None and stamp <= self.stamp:
                 return
             if (self.stamp is None or kind != self.kind or stamp-self.stamp > .5
-                    or math.dist(point, self.point) > 80):
+                    or (point is None) != (self.point is None)
+                    or (point is not None and math.dist(point, self.point) > 80)):
                 self.point, self.first, self.count = point, stamp, 1
             else:
-                alpha = 1-math.exp(-(stamp-self.stamp)/.15)
-                self.point = tuple(a+alpha*(b-a) for a, b in zip(self.point, point))
-                if kind == 'sphere' and surface is not None:
-                    x, y, z = self.point
-                    h = z-surface.table_z
-                    scale = surface.sphere_radius/math.hypot(x, y, h)
-                    self.point = (x*scale, y*scale, surface.table_z+h*scale)
+                if point is not None:
+                    alpha = 1-math.exp(-(stamp-self.stamp)/.15)
+                    self.point = tuple(a+alpha*(b-a) for a, b in zip(self.point, point))
+                    if kind == 'sphere' and surface is not None:
+                        x, y, z = self.point
+                        h = z-surface.table_z
+                        scale = surface.sphere_radius/math.hypot(x, y, h)
+                        self.point = (x*scale, y*scale, surface.table_z+h*scale)
                 self.count += 1
             self.stamp = stamp
             self.kind = kind
-            self.gesture = ray.get('gesture')
+            self.gesture = gesture
 
     def read(self, now=None):
         now = time.monotonic() if now is None else now
         with self.lock:
             if self.stamp is None or not 0 <= now-self.stamp <= .5:
                 raise ValueError('Finger absent or camera stale')
-            if self.count < 3 or self.stamp-self.first < .15:
+            command = self.gesture == 'victory' or self.gesture in THUMB_STEPS
+            if not command and (self.count < 3 or self.stamp-self.first < .15):
                 raise ValueError('Waiting for three confirmed finger frames')
-            return self.point, self.stamp, self.gesture
+            return self.point, self.stamp, self.gesture, self.kind
 
 
 class GestureDistance:
-    """Ramp stand-off velocity using distinct, fresh camera frames."""
+    """Apply one confirmed thumb step and ramp the resulting distance."""
     ACCELERATION_MM_S2 = 220.
 
     def __init__(self, initial, floor_clearance):
         self.minimum = max(floor_clearance+.001, min(initial, 100.))
         self.maximum = max(initial, 500.)
         self.distance = initial
+        self.target_distance = initial
+        self.thumb_latched = False
         self.label = self.first = self.last = None
         self.count = 0
         self.velocity = 0.
@@ -87,12 +96,16 @@ class GestureDistance:
         if label == 'victory':
             self.velocity = 0.
             return None
-        desired = 0.
-        if self.count >= 3 and stamp-self.first >= .18:
-            if label == 'fist':
-                desired = -speed
-            elif label == 'open_palm':
-                desired = speed
+        if label is None and self.count >= 2 and stamp-self.first >= .2:
+            self.thumb_latched = False
+        elif label in THUMB_STEPS and not self.thumb_latched and self.count >= 3 and stamp-self.first >= .3:
+            self.thumb_latched = True
+            self.target_distance = min(self.maximum, max(self.minimum, self.target_distance+THUMB_STEPS[label]))
+        remaining = self.target_distance-self.distance
+        if abs(remaining) < 1e-9:
+            self.velocity = 0.
+            return None
+        desired = math.copysign(min(speed, math.sqrt(2*self.ACCELERATION_MM_S2*abs(remaining))), remaining)
 
         # Cap elapsed time so missed frames do not create a catch-up jump.
         elapsed = min(.15, gap)
@@ -101,7 +114,8 @@ class GestureDistance:
         self.velocity += max(-max_change, min(max_change, desired-self.velocity))
         change = (old_velocity+self.velocity)*elapsed/2
         updated = min(self.maximum, max(self.minimum, self.distance+change))
-        if updated in (self.minimum, self.maximum):
+        if (self.target_distance-updated)*remaining <= 0:
+            updated = self.target_distance
             self.velocity = 0.
         if updated == self.distance:
             return None
@@ -203,18 +217,20 @@ class FollowMotionGuard:
 
 def run_follow(bus, arm, safety, monitor, target, settings, stop, cancelled,
                telemetry, preview, report, initially_active=False, status=None, distance_changed=None,
-               gesture_speed=None):
+               gesture_speed=None, mode_changed=None, sphere_distance_edit=None):
     """Retarget without waiting for the previous move to finish.
 
     Every new goal certifies independent joint travel including existing goals.
     Missing/invalid detections retain the last certified motor goal. Following
     remains enabled and reacquires automatically; motor safety faults still stop.
     """
-    distance, elevation, azimuth = finite((settings['distance_mm'], settings['elevation'], settings['azimuth']), 3)
-    if distance <= safety.floor_clearance or not 0 < elevation <= 90:
+    desk_distance, sphere_distance, elevation, azimuth = finite(
+        (settings['distance_mm'], settings.get('sphere_distance_mm', DEFAULT_SPHERE_DISTANCE),
+         settings['elevation'], settings['azimuth']), 4)
+    if min(desk_distance, sphere_distance) <= safety.floor_clearance or not 0 < elevation <= 90:
         raise ValueError('Use a positive distance above floor clearance and tilt in (0, 90].')
     planner = plan_table_auto if settings['auto_angles'] else plan_table
-    table_z = safety.table_z
+    mode = settings.get('mode', 'table')
     speed_deg_s = settings.get('speed_deg_s', DEFAULT_SPEED_DEG_S)
     speed_raw = speed_to_raw(speed_deg_s, arm.counts)
     active, fault = initially_active, None
@@ -223,13 +239,17 @@ def run_follow(bus, arm, safety, monitor, target, settings, stop, cancelled,
     last_read = -math.inf
     last_target = None
     last_distance = None
-    gesture_distance = GestureDistance(distance, safety.floor_clearance)
+    distances = {'table': GestureDistance(desk_distance, safety.floor_clearance),
+                 'sphere': GestureDistance(sphere_distance, safety.floor_clearance)}
+    last_sphere_edit = None
     next_plan = 0.
     rows = None
     previous_status = None
-    forward_goal = None
-    forward_deadline = math.inf
-    forward_reached_at = -math.inf
+    transition_goal = None
+    transition_mode = None
+    transition_deadline = math.inf
+    desk_pose = None
+    mode_started_at = -math.inf
     victory_handled = False
 
     def notify(message):
@@ -241,7 +261,7 @@ def run_follow(bus, arm, safety, monitor, target, settings, stop, cancelled,
     def fresh():
         try:
             detection = target.read()
-            return detection if detection[1] >= forward_reached_at else None
+            return detection if detection[1] >= mode_started_at and detection[3] == mode else None
         except ValueError:
             return None
 
@@ -259,62 +279,105 @@ def run_follow(bus, arm, safety, monitor, target, settings, stop, cancelled,
             last_read = now
         return False
 
+    def switch_mode(selected):
+        nonlocal mode, last_target, next_plan, mode_started_at
+        distances[mode].lost()
+        mode = selected
+        distances[mode].lost()
+        last_target = None
+        next_plan = 0.
+        mode_started_at = time.monotonic()
+        if mode_changed is not None:
+            mode_changed(mode)
+
+    def transition_rejected(destination, exc):
+        if destination == 'sphere':
+            switch_mode('sphere')
+            notify(f'Sphere mode · holding the current pose: {exc}')
+        else:
+            notify(f'Sphere mode · could not return safely to the desk: {exc}')
+
     try:
         while not check():
-            if forward_goal is not None:
+            edit = sphere_distance_edit() if sphere_distance_edit is not None else None
+            if edit is not None and edit is not last_sphere_edit:
+                last_sphere_edit = edit
+                edited_distance = edit[1]
+                thumb_latched = distances['sphere'].thumb_latched
+                distances['sphere'] = GestureDistance(edited_distance, safety.floor_clearance)
+                distances['sphere'].thumb_latched = thumb_latched
+                if mode == 'sphere':
+                    next_plan = 0.
+                if distance_changed is not None:
+                    distance_changed('sphere', edited_distance, 'manual')
+            if transition_goal is not None:
                 raw = tuple(r['raw'] for r in rows)
                 # Position regulation may settle a few counts short of the goal.
-                if max(map(abs, arm.raw_deltas(raw, forward_goal))) <= 8:
-                    forward_goal = None
-                    forward_reached_at = last_read
-                    last_target = None
-                    next_plan = 0.
-                    gesture_distance.lost()
-                    notify('Level view reached. Finger following resumed.')
+                if max(map(abs, arm.raw_deltas(raw, transition_goal))) <= 8:
+                    transition_goal = None
+                    switch_mode(transition_mode)
+                    label = 'Desk' if mode == 'table' else 'Sphere'
+                    notify(f'{label} view reached. Finger following resumed.')
                 else:
-                    if time.monotonic() >= forward_deadline:
-                        raise ServoFault('V-sign lift did not reach the level pose')
+                    if time.monotonic() >= transition_deadline:
+                        raise ServoFault('V-sign transition did not reach the viewing pose')
                     stop.wait(.03)
                     continue
+            gesture_distance = distances[mode]
             detection = fresh()
             if detection is None:
                 gesture_distance.lost()
                 notify('FOLLOW ENABLED — waiting for finger; retaining last safe motor target.')
                 stop.wait(.03)
                 continue
-            point, stamp, gesture = detection
+            point, stamp, gesture, _ = detection
             victory = gesture == 'victory'
+            thumb = gesture in THUMB_STEPS
+            if point is None and not (victory or thumb):
+                gesture_distance.lost()
+                victory_handled = False
+                notify('FOLLOW ENABLED — fingertip ray misses the selected surface.')
+                stop.wait(.03)
+                continue
             speed = gesture_speed() if gesture_speed is not None else DEFAULT_GESTURE_SPEED
             new_distance = gesture_distance.update(gesture, stamp, speed)
             if victory:
                 if victory_handled or not gesture_distance.victory_confirmed():
                     stop.wait(.03)
                     continue
+                victory_handled = True
             else:
                 victory_handled = False
             if new_distance is not None:
-                distance = new_distance
                 next_plan = 0.
                 if distance_changed is not None:
-                    distance_changed(distance, gesture)
+                    distance_changed(mode, new_distance, gesture)
+            if thumb:
+                # Keep the last pointing target rather than the folded fingertip.
+                point = last_target
+                if point is None:
+                    stop.wait(.03)
+                    continue
             if previous_status and 'waiting for finger' in previous_status:
                 notify('FOLLOW ENABLED — finger reacquired; updating automatically.')
-            if not victory and (time.monotonic() < next_plan or
-                                (last_target is not None and distance == last_distance
-                                 and math.dist(point, last_target) < 3)):
+            elevated = mode == 'sphere'
+            preferred = gesture_distance.distance
+            if not victory and (time.monotonic() < next_plan
+                                or (last_target is not None and preferred == last_distance
+                                    and math.dist(point, last_target) < 3)):
                 stop.wait(.03)
                 continue
             start = tuple(r['raw'] for r in rows)
-            elevated = point[2] > table_z+1e-6
+            destination = ('table' if elevated else 'sphere') if victory else None
 
             def target_still_valid():
                 detection = fresh()
                 if detection is None:
                     return False
-                latest, _, latest_gesture = detection
-                if victory:
-                    return latest_gesture == 'victory'
-                return (latest_gesture != 'victory' and (latest[2] > table_z+1e-6) == elevated
+                latest, _, latest_gesture, _ = detection
+                if victory or thumb:
+                    return latest_gesture == gesture
+                return (latest_gesture != 'victory' and latest_gesture not in THUMB_STEPS and latest is not None
                         and math.dist(latest, point) <= 10)
 
             def planning_check():
@@ -326,23 +389,30 @@ def run_follow(bus, arm, safety, monitor, target, settings, stop, cancelled,
 
             def solve(candidate_distance):
                 if elevated:
-                    return plan_spatial(arm, safety, start, point, elevation, azimuth,
-                                        distance_mm=candidate_distance, auto_angles=settings['auto_angles'],
-                                        independent=True, cancelled=planning_check)
+                    return plan_sphere_min_travel(arm, safety, start, point, azimuth,
+                                                  distance_mm=candidate_distance, auto_angles=settings['auto_angles'],
+                                                  cancelled=planning_check, previous_raw=motion_guard.goals)
                 return planner(arm, safety, start, point[:2], elevation, azimuth,
                                distance_mm=candidate_distance, independent=True, cancelled=planning_check)
 
             try:
-                plan = (plan_look_forward(arm, safety, start, planning_check) if victory
-                        else plan_follow_distance(arm, safety, point, distance, solve, planning_check))
+                if destination == 'sphere':
+                    desk_pose = desk_pose or start
+                    plan = plan_look_forward(arm, safety, start, planning_check)
+                elif destination == 'table':
+                    plan = plan_desk_view(arm, safety, start, motion_guard.goals or start, desk_pose,
+                                          settings.get('table_radius_mm', math.inf), planning_check)
+                else:
+                    plan = plan_follow_distance(arm, safety, point, preferred, solve, planning_check)
             except TrackingUnavailable:
                 continue
             except (IKError, SafetyViolation) as exc:
                 if check():
                     break
-                victory_handled = victory
-                reason = 'V sign skipped' if victory else 'target skipped'
-                notify(f'FOLLOW ENABLED — {reason}; retaining last safe goal: {exc}')
+                if victory:
+                    transition_rejected(destination, exc)
+                    continue
+                notify(f'FOLLOW ENABLED — target skipped; retaining last safe goal: {exc}')
                 next_plan = time.monotonic()+.5
                 stop.wait(.03)
                 continue
@@ -363,9 +433,10 @@ def run_follow(bus, arm, safety, monitor, target, settings, stop, cancelled,
                 safety.validate_raw_transition(actual, previous, end)
                 require_verified_route(arm, actual, end)
             except (SafetyViolation, ServoFault) as exc:
-                victory_handled = victory
-                reason = 'V sign skipped' if victory else 'target skipped'
-                notify(f'FOLLOW ENABLED — {reason}; retaining last safe goal: {exc}')
+                if victory:
+                    transition_rejected(destination, exc)
+                    continue
+                notify(f'FOLLOW ENABLED — target skipped; retaining last safe goal: {exc}')
                 next_plan = time.monotonic()+.5
                 stop.wait(.03)
                 continue
@@ -389,17 +460,19 @@ def run_follow(bus, arm, safety, monitor, target, settings, stop, cancelled,
                     if not stop.is_set() and not torque[ident-1]:
                         bus.write(ident, 40, (1,))
             if victory:
-                victory_handled = True
-                forward_goal = end
+                transition_goal = end
+                transition_mode = destination
                 travel = max(map(abs, arm.raw_deltas(actual, end)))
-                forward_deadline = time.monotonic()+2+2*travel/speed_raw
+                transition_deadline = time.monotonic()+2+2*travel/speed_raw
+            elif mode == 'table':
+                desk_pose = end
             preview({**plan, 'tracking_surface': 'sphere' if elevated else 'table', 'tracking_target_mm': point,
-                     'look_forward': victory,
-                     'preferred_camera_target_distance_mm': distance,
+                     'look_forward': destination == 'sphere', 'transition_mode': destination,
+                     'preferred_camera_target_distance_mm': preferred,
                      'speed_deg_s': speed_deg_s, 'speed_raw': speed_raw, 'acceleration': acceleration})
             previous_status = None
             last_target = point
-            last_distance = distance
+            last_distance = preferred
     except Exception as exc:
         if stop.is_set() or cancelled():
             return

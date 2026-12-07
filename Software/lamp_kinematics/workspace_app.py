@@ -22,7 +22,8 @@ from .recovery import home_plan, recheck
 from .scroll_panel import ScrollPanel
 from .servo_routes import probe_block_reason
 from .azimuth import camera_side_to_beam, beam_to_camera_side
-from .follow import DEFAULT_GESTURE_SPEED, MAX_GESTURE_SPEED, MIN_GESTURE_SPEED, FingerTarget, run_follow
+from .follow import (DEFAULT_GESTURE_SPEED, MAX_GESTURE_SPEED, MIN_GESTURE_SPEED,
+                     DEFAULT_SPHERE_DISTANCE, FingerTarget, run_follow)
 from .tracking_surface import TrackingSurface
 from .motor_speed import MAX_SPEED_DEG_S, speed_to_raw, MAX_ACCELERATION, validate_acceleration
 
@@ -37,6 +38,8 @@ def main():
     parser.add_argument('--target', nargs=2, type=float, default=(360., 0.), metavar=('X_MM', 'Y_MM'))
     parser.add_argument('--camera-side-azimuth', type=float, help='Target-to-camera azimuth: 0 puts the camera on the +X side')
     parser.add_argument('--distance-mm', type=float, help='Start with fixed camera-to-target distance enabled')
+    parser.add_argument('--sphere-distance-mm', type=float, default=DEFAULT_SPHERE_DISTANCE,
+                        help='Initial sphere camera-to-target distance')
     parser.add_argument('--speed-deg-s', type=float, default=40., help='Common motor speed, 0.1–60 degrees/s')
     parser.add_argument('--home-speed-deg-s', type=float, default=4., help='HOME return speed, 0.1–60 degrees/s')
     parser.add_argument('--limits-draft', help='Restore unsaved staged limits in HOME-relative degrees')
@@ -158,8 +161,11 @@ def main():
                                    lambda p: emit('follow_plan', {'token': token, 'plan': p}),
                                    lambda m: emit('message', m), initially_active=was_active,
                                    status=lambda m: emit('follow_status', {'token': token, 'message': m}),
-                                   distance_changed=lambda d, g: emit('follow_distance', {'token': token, 'distance': d, 'gesture': g}),
-                                   gesture_speed=lambda: gesture_speed_mm_s)
+                                   distance_changed=lambda mode, d, g: emit('follow_distance', {
+                                       'token': token, 'mode': mode, 'distance': d, 'gesture': g}),
+                                   gesture_speed=lambda: gesture_speed_mm_s,
+                                   mode_changed=lambda mode: emit('follow_mode', {'token': token, 'mode': mode}),
+                                   sphere_distance_edit=lambda: sphere_distance_request if token == epoch else None)
                         active_envelope = None
                         emit('done', 'Finger following stopped. Press START FINGER FOLLOW to enable it again.')
                     elif action == "capture":
@@ -393,6 +399,11 @@ def main():
     acceleration_setting = tk.StringVar(value='10')
     gesture_speed_mm_s = DEFAULT_GESTURE_SPEED
     gesture_speed_setting = tk.StringVar(value=f'{gesture_speed_mm_s:g}')
+    sphere_distance = tk.StringVar(value=f'{args.sphere_distance_mm:g}')
+    sphere_distance_displayed = sphere_distance.get()
+    sphere_distance_request = None
+    follow_mode = 'table'
+    follow_mode_label = tk.StringVar(value='Tracking mode: Desk')
     motor_speeds = [common_speed]*4
     motor_health = [tk.StringVar(value='Waiting for feedback') for _ in range(4)]
     motors_initialized = False
@@ -485,6 +496,32 @@ def main():
                 to=MAX_GESTURE_SPEED, increment=5, width=8).pack(side='right')
     gesture_speed_setting.trace_add('write', update_gesture_speed)
 
+    sphere_distance_row = ttk.Frame(fixed_controls)
+    sphere_distance_row.pack(fill='x', pady=3)
+    ttk.Label(sphere_distance_row, text='Sphere camera–target distance (mm)').pack(side='left')
+
+    def apply_sphere_distance():
+        nonlocal sphere_distance_displayed, sphere_distance_request
+        try:
+            requested = float(sphere_distance.get())
+            if not math.isfinite(requested) or requested <= safety.floor_clearance:
+                raise ValueError
+        except ValueError:
+            status.set(f'Enter a Sphere distance greater than {safety.floor_clearance:g} mm.')
+            return
+        sphere_distance_displayed = f'{requested:g}'
+        sphere_distance.set(sphere_distance_displayed)
+        if following:
+            sphere_distance_request = (epoch, requested)
+        status.set(f'Sphere distance set to {sphere_distance_displayed} mm.')
+
+    ttk.Button(sphere_distance_row, text='Apply Sphere distance',
+               command=apply_sphere_distance).pack(side='right', padx=(4, 0))
+    sphere_distance_entry = ttk.Entry(sphere_distance_row, textvariable=sphere_distance, width=10)
+    sphere_distance_entry.pack(side='right')
+    sphere_distance_entry.bind('<Return>', lambda e: apply_sphere_distance())
+    ttk.Label(fixed_controls, textvariable=follow_mode_label).pack(anchor='w', pady=2)
+
     def selected_acceleration():
         try:
             return validate_acceleration(int(acceleration_setting.get()))
@@ -495,9 +532,9 @@ def main():
     form = ttk.Frame(controls)
     form.pack(fill="x")
     for row, (label, variable) in enumerate((("Table X (mm)", xvar), ("Table Y (mm)", yvar),
-                                            ("Tilt angle (deg)", tilt), ("Camera-side azimuth (0° = +X)", azimuth),
+                                            ("Desk tilt (deg)", tilt), ("Camera-side azimuth (0° = +X)", azimuth),
                                             ("Light/source Z (mm)", height),
-                                            ("Camera–target distance (mm)", distance))):
+                                            ("Desk camera–target distance (mm)", distance))):
         ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", pady=3)
         entry = ttk.Entry(form, textvariable=variable, width=14)
         entry.grid(row=row, column=1, sticky="ew", padx=8)
@@ -603,38 +640,46 @@ def main():
     start_button.pack(fill="x", pady=5)
 
     def start_follow():
-        nonlocal busy, following
+        nonlocal busy, following, sphere_distance_displayed, sphere_distance_request
         if busy or calculating or closing or not thread.is_alive():
             return
         try:
             selected_gesture_speed()
             d = float(distance.get())
+            sphere = float(sphere_distance.get())
             angle = float(tilt.get())
             elevation = angle if reference.get() == 'From table' else 90-angle
             source = float(azimuth.get())
             speed = float(common_speed.get())
             speed_to_raw(speed, arm.counts)
             acceleration = selected_acceleration()
-            if not all(map(math.isfinite, (d, elevation, source))) or d <= safety.floor_clearance or not 0 < elevation <= 90:
-                raise ValueError('Set camera-target distance above floor clearance and tilt in (0, 90].')
-            values = {'distance_mm': d, 'elevation': elevation,
+            if not all(map(math.isfinite, (d, sphere, elevation, source))) or min(d, sphere) <= safety.floor_clearance or not 0 < elevation <= 90:
+                raise ValueError('Set both camera-target distances above floor clearance and tilt in (0, 90].')
+            values = {'distance_mm': d, 'sphere_distance_mm': sphere, 'mode': follow_mode, 'elevation': elevation,
                       'azimuth': camera_side_to_beam(source), 'auto_angles': auto_angles.get(), 'speed_deg_s': speed,
                       'acceleration': acceleration}
+            if tracking_surface is not None:
+                values['table_radius_mm'] = tracking_surface.table_radius
         except (ValueError, TypeError) as exc:
             status.set(str(exc))
             return
         fixed_distance.set(True)
         invalidate()
+        sphere_distance_request = None
+        sphere_distance_displayed = sphere_distance.get()
         busy = following = True
         stop.clear()
         commands.put(('follow', values, epoch))
-        movement_info.set(f'FOLLOWING at {speed:g}°/s, preferred distance {d:g} mm. STOP / Space / Escape holds.')
+        preferred = d if follow_mode == 'table' else sphere
+        movement_info.set(f'FOLLOWING at {speed:g}°/s, preferred distance {preferred:g} mm. STOP / Space / Escape holds.')
         status.set('Finger following enabled. Missing fingers retain the last safe goal; reacquisition resumes automatically.')
 
     follow_button = ttk.Button(fixed_controls, text='START FINGER FOLLOW', command=start_follow)
     follow_button.pack(fill='x', pady=3)
-    ttk.Label(controls, text='Hold a fist to move closer or an open palm to move farther. Point to follow without changing distance.\nFinger follow tries the set distance first, then nearby distances if needed.\nSTOP FINGER FOLLOW / Space / Escape ends tracking.', wraplength=420).pack(anchor='w', pady=4)
-    ttk.Label(controls, text='Hold a V sign while aiming down to look level, then point to keep following.',
+    ttk.Label(controls, text='Thumbs up moves 20 mm farther. Thumbs down moves 20 mm closer. Release between steps.\nFinger follow tries the set distance first, then nearby distances if needed.\nSTOP FINGER FOLLOW / Space / Escape ends tracking.', wraplength=420).pack(anchor='w', pady=4)
+    ttk.Label(controls, text='Hold a V sign to switch Desk / Sphere. Release the sign before switching again.',
+              wraplength=420).pack(anchor='w', pady=4)
+    ttk.Label(controls, text='Sphere tilt is chosen automatically to minimize motor travel.',
               wraplength=420).pack(anchor='w', pady=4)
 
     def save_surface(capture_live=False):
@@ -911,12 +956,13 @@ def main():
             commands.put(('camera_sample', data, epoch))
             return True
         def finger_updated(ray):
-            view.set_index_finger(ray)
+            view.set_index_finger(ray if ray is not None and ray['point_mm'] is not None else None)
             finger_target.update(ray, tracking_surface)
         alignment = AlignmentWindow(root, arm, safety.table_z, request_sample,
                                     view.set_calibration, view.set_calibration_test, stop_callback=halt,
                                     on_finger=finger_updated)
         alignment.tracking_surface = tracking_surface
+        alignment.surface_mode = follow_mode
         bind_keys(alignment.window)
         if args.calibration:
             alignment.load_path(args.calibration)
@@ -973,6 +1019,7 @@ def main():
 
     def poll():
         nonlocal busy, calculating, ready, preview_start, applying_substitution, latched_fault, motors_initialized, probe_ready, probe_start_raw, following
+        nonlocal follow_mode, sphere_distance_displayed
         try:
             rows = frames.get_nowait()
             if all("raw" in row for row in rows):
@@ -1010,15 +1057,30 @@ def main():
                 kind, value = events.get_nowait()
             except queue.Empty:
                 break
+            if kind == 'follow_mode':
+                if following and value['token'] == epoch:
+                    follow_mode = value['mode']
+                    follow_mode_label.set('Tracking mode: Desk' if follow_mode == 'table' else 'Tracking mode: Sphere')
+                    view.set_target(None)
+                    if alignment is not None:
+                        alignment.surface_mode = follow_mode
+                        alignment.update_finger()
+                continue
             if kind == 'follow_distance':
                 if following and value['token'] == epoch:
-                    applying_substitution = True
-                    try:
-                        distance.set(f"{value['distance']:g}")
-                    finally:
-                        applying_substitution = False
-                    gesture = {'fist': 'Fist', 'open_palm': 'Open palm'}.get(value['gesture'], 'Gesture released')
-                    status.set(f"{gesture} · preferred distance {value['distance']:g} mm")
+                    display = f"{value['distance']:g}"
+                    if value['mode'] == 'sphere':
+                        if sphere_distance.get() == sphere_distance_displayed:
+                            sphere_distance.set(display)
+                        sphere_distance_displayed = display
+                    else:
+                        applying_substitution = True
+                        try:
+                            distance.set(display)
+                        finally:
+                            applying_substitution = False
+                    gesture = {'thumb_up': 'Thumbs up', 'thumb_down': 'Thumbs down', 'manual': 'Sphere distance set'}
+                    status.set(f"{gesture.get(value['gesture'], 'Adjusting distance')} · preferred distance {display} mm")
                 continue
             if kind == 'follow_status':
                 if following and value['token'] == epoch:
@@ -1030,11 +1092,12 @@ def main():
             if kind == 'follow_plan':
                 if following and value['token'] == epoch:
                     p = value['plan']
-                    if p.get('look_forward'):
+                    if p.get('transition_mode'):
                         view.set_target(None)
                         view.set_goal(p['end'])
-                        status.set('V sign accepted. Tracking resumes automatically at level.')
-                        movement_info.set(f"RAISING TO LEVEL · beam azimuth {p['beam_azimuth_deg']:.1f}°.")
+                        label = 'Desk' if p['transition_mode'] == 'table' else 'Sphere'
+                        status.set(f'V sign accepted. {label} tracking resumes when the camera is aimed.')
+                        movement_info.set('LOWERING TOWARD DESK' if label == 'Desk' else 'RAISING TO LEVEL')
                         latched_fault = None
                         continue
                     point = p['tracking_target_mm']
@@ -1044,7 +1107,9 @@ def main():
                     planned = p['camera_target_distance_mm']
                     distance_text = f'distance {planned:.1f} mm'
                     if not math.isclose(planned, preferred):
-                        distance_text += f' (set {preferred:g} mm)'
+                        distance_text += f' (preferred {preferred:g} mm)'
+                    if p['tracking_surface'] == 'sphere':
+                        distance_text += f" | tilt {p['elevation_deg']:+.1f}° from horizontal"
                     movement_info.set(f"FOLLOWING: {p['tracking_surface']} ({point[0]:.1f}, {point[1]:.1f}, {point[2]:.1f}) mm; "
                                       f"{distance_text}; {p['speed_deg_s']:g} degrees/s. STOP / Space / Escape holds.")
                     latched_fault = None

@@ -227,7 +227,7 @@ class ArmView(ttk.Frame):
             x, y = xy(point)
             c.create_oval(x-7, y-7, x+7, y+7, fill='#ff92ed', outline='white', width=2)
             surface = self.index_finger.get('surface', 'table')
-            label = {'fist': 'Fist center', 'open_palm': 'Open palm center',
+            label = {'thumb_up': 'Thumbs up', 'thumb_down': 'Thumbs down',
                      'victory': 'V sign'}.get(self.index_finger.get('gesture'), 'Index tip')
             c.create_text(x+12, y-15, text=f'{label} ({surface}): {point[0]:.1f}, {point[1]:.1f}, {point[2]:.1f} mm',
                           fill='#ff92ed', anchor='w')

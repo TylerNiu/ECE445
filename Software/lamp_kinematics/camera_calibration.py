@@ -104,7 +104,7 @@ def fitted_camera_parameters(calibration, arm):
             'note': 'Fitted pixel rays in rigid head coordinates; no retained table-point mapping.'}
 
 
-def moving_camera_ray(calibration, arm, raw, pixel, *, surface=None):
+def moving_camera_ray(calibration, arm, raw, pixel, *, surface=None, surface_mode=None):
     """Project a pixel from the measured head pose onto a tracking surface."""
     import json
     fit = calibration if calibration.get('kind') == 'head_ray_fit' else fitted_camera_parameters(calibration, arm)
@@ -129,8 +129,13 @@ def moving_camera_ray(calibration, arm, raw, pixel, *, surface=None):
     else:
         if not math.isclose(table_z, surface.table_z, abs_tol=1e-6):
             raise ValueError('Camera calibration and tracking surface have different tabletop heights')
-        point, kind = surface.intersect(origin, direction)
-    return {'point_mm': list(point), 'surface': kind, 'origin_mm': origin.tolist(),
+        try:
+            point, kind = surface.intersect(origin, direction, mode=surface_mode)
+        except ValueError:
+            if surface_mode is None:
+                raise
+            point, kind = None, surface_mode
+    return {'point_mm': list(point) if point is not None else None, 'surface': kind, 'origin_mm': origin.tolist(),
             'direction': direction.tolist(), 'camera_raw': list(raw)}
 
 

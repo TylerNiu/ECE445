@@ -2,7 +2,7 @@ import math
 import unittest
 
 from lamp_kinematics.model import Arm
-from lamp_kinematics.planning import plan_spatial, table_observation
+from lamp_kinematics.planning import plan_spatial, plan_sphere_min_travel, table_observation
 from lamp_kinematics.safety import SafetyModel
 from lamp_kinematics.tracking_surface import TrackingSurface
 from lamp_kinematics.follow import FingerTarget
@@ -32,11 +32,21 @@ class TrackingSurfaceTests(unittest.TestCase):
             x = 10*i
             target.update({'surface': 'sphere', 'point_mm': (x, 0, math.sqrt(160**2-x*x)),
                            'captured_at': 1+i*.1}, surface)
-        point, _, _ = target.read(1.2)
+        point, _, _, _ = target.read(1.2)
         self.assertAlmostEqual(math.dist(point, (0, 0, 0)), 160)
         target.update({'surface': 'table', 'point_mm': (0, 0, 0), 'captured_at': 1.3}, surface)
         with self.assertRaisesRegex(ValueError, 'confirmed'):
             target.read(1.3)
+
+    def test_selected_surface_never_falls_back_to_other_surface(self):
+        surface = TrackingSurface(100, 160)
+        down = (0, 0, -1)
+        self.assertEqual(surface.intersect((0, 0, 100), down, mode='table'),
+                         ((0, 0, 0), 'table'))
+        self.assertEqual(surface.intersect((0, 0, 200), down, mode='sphere'),
+                         ((0, 0, 160), 'sphere'))
+        with self.assertRaisesRegex(ValueError, 'tabletop'):
+            surface.intersect((0, 0, 100), (0, 0, 1), mode='table')
 
     def test_spatial_ik_recovers_valid_upward_aim_at_fixed_distance(self):
         arm = Arm.load()
@@ -52,3 +62,15 @@ class TrackingSurfaceTests(unittest.TestCase):
         self.assertEqual(plan['target_mm'], point)
         self.assertAlmostEqual(plan['rounded_camera_target_distance_mm'], distance)
         self.assertAlmostEqual(plan['rounded_spot_error_mm'], 0.)
+
+    def test_sphere_min_travel_keeps_a_pose_already_aimed_at_the_target(self):
+        arm = Arm.load()
+        safety = SafetyModel(arm)
+        raw = arm.angles_to_raw(arm.public_angles((0, 60, -45, 10)))
+        pose = arm.forward(arm.raw_to_angles(raw))
+        distance = 75.
+        point = tuple(p+distance*d for p, d in zip(pose['position_mm'], pose['direction']))
+        plan = plan_sphere_min_travel(arm, safety, raw, point, 135., distance_mm=distance, auto_angles=True)
+        self.assertEqual(plan['end'], raw)
+        self.assertEqual(plan['total_motor_travel_deg'], 0)
+        self.assertAlmostEqual(plan['camera_target_distance_mm'], distance)
