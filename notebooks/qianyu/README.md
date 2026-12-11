@@ -1,9 +1,5 @@
 # Qianyu Li — ECE 445 Lab Notebook
 
-**Fall 2026 · Team 23 · Robot Desk Lamp with User Interaction**
-
-These weekly entries were reconstructed from project records. Each heading gives the Friday of its week, and each filename uses the Monday.
-
 ## Weekly entries
 
 - [September 18, 2026](./2026-09-14.md)
