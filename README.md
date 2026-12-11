@@ -7,6 +7,7 @@ Digital lab notebook and project documentation for Team 23.
 - `Software/` - robotic lamp Pi/ESP32 source, setup notes, and follow-hand development plan; see [Software/README.md](Software/README.md)
 - `notebook/chris/` — Chris's chronological, dated lab-notebook entries
 - `notebook/yiming/` — Yiming's weekly lab-notebook entries and supporting assets
+- [Qianyu's weekly lab notebook](notebook/qianyu/README.md)
 - `notebook/meetings/` — meeting notes and action items
 - `proposal/` — project proposal drafts and supporting design material
 - `design/` — block diagrams, subsystem documentation, calculations, and simulations
