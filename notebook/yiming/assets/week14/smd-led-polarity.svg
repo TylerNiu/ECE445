@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520">
+  <rect width="1000" height="520" fill="#f8fafc"/>
+  <text x="500" y="54" text-anchor="middle" font-family="Arial, sans-serif" font-size="34" font-weight="700" fill="#172033">SMD LED Polarity Check</text>
+
+  <g transform="translate(70 105)">
+    <text x="180" y="0" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" font-weight="700" fill="#172033">Typical bottom view</text>
+    <rect x="35" y="42" width="290" height="190" rx="24" fill="#e7edf5" stroke="#364152" stroke-width="5"/>
+    <rect x="35" y="82" width="62" height="110" rx="8" fill="#d5a021"/>
+    <rect x="263" y="82" width="62" height="110" rx="8" fill="#d5a021"/>
+    <path d="M135 95 L215 137 L135 179 Z" fill="#1e6f5c"/>
+    <line x1="222" y1="88" x2="222" y2="186" stroke="#1e6f5c" stroke-width="13"/>
+    <text x="66" y="276" text-anchor="middle" font-family="Arial, sans-serif" font-size="27" font-weight="700" fill="#137333">ANODE (+)</text>
+    <text x="294" y="276" text-anchor="middle" font-family="Arial, sans-serif" font-size="27" font-weight="700" fill="#b3261e">CATHODE (-)</text>
+    <text x="180" y="322" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" fill="#475569">Internal mark commonly points toward cathode</text>
+  </g>
+
+  <g transform="translate(545 105)">
+    <text x="190" y="0" text-anchor="middle" font-family="Arial, sans-serif" font-size="24" font-weight="700" fill="#172033">PCB footprint alignment</text>
+    <rect x="20" y="42" width="340" height="190" rx="20" fill="#1f7a4d" stroke="#145c3a" stroke-width="5"/>
+    <rect x="55" y="92" width="95" height="90" rx="8" fill="#d9b44a" stroke="#f7dc78" stroke-width="4"/>
+    <rect x="230" y="92" width="95" height="90" rx="8" fill="#d9b44a" stroke="#f7dc78" stroke-width="4"/>
+    <line x1="220" y1="64" x2="220" y2="210" stroke="#f8fafc" stroke-width="8"/>
+    <text x="102" y="147" text-anchor="middle" font-family="Arial, sans-serif" font-size="34" font-weight="700" fill="#172033">+</text>
+    <text x="278" y="147" text-anchor="middle" font-family="Arial, sans-serif" font-size="34" font-weight="700" fill="#172033">-</text>
+    <text x="190" y="276" text-anchor="middle" font-family="Arial, sans-serif" font-size="23" font-weight="700" fill="#172033">Match cathode mark to the “-” pad</text>
+    <text x="190" y="322" text-anchor="middle" font-family="Arial, sans-serif" font-size="20" fill="#475569">Confirm the exact marking in the component datasheet</text>
+  </g>
+
+  <rect x="62" y="458" width="876" height="3" fill="#cbd5e1"/>
+  <text x="500" y="495" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" fill="#475569">A reversed LED blocks normal forward current even when the measured supply rail is correct.</text>
+</svg>

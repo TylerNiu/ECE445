@@ -15,7 +15,7 @@ Every entry should include:
 - problems, risks, and deviations from the plan;
 - next steps and responsible person.
 
-Use `entries/TEMPLATE.md` for normal work sessions. Use `meetings/TEMPLATE.md` for TA, sponsor, or team meetings.
+Use `chris/TEMPLATE.md` for normal dated work sessions. Use `meetings/TEMPLATE.md` for TA, sponsor, or team meetings. Yiming's weekly entries and supporting assets are organized under `yiming/`.
 
 ## File naming
 

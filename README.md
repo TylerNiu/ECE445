@@ -5,7 +5,8 @@ Digital lab notebook and project documentation for Team 23.
 ## Repository structure
 
 - `Software/` - robotic lamp Pi/ESP32 source, setup notes, and follow-hand development plan; see [Software/README.md](Software/README.md)
-- `notebook/entries/` — chronological, dated lab-notebook entries
+- `notebook/chris/` — Chris's chronological, dated lab-notebook entries
+- `notebook/yiming/` — Yiming's weekly lab-notebook entries and supporting assets
 - `notebook/meetings/` — meeting notes and action items
 - `proposal/` — project proposal drafts and supporting design material
 - `design/` — block diagrams, subsystem documentation, calculations, and simulations
@@ -16,12 +17,12 @@ Digital lab notebook and project documentation for Team 23.
 
 ## Notebook workflow
 
-1. Create a new file in `notebook/entries/` using the format `YYYY-MM-DD-short-description.md`.
+1. Create a new entry in the appropriate personal notebook directory.
 2. Record the objective, work performed, measurements or observations, decisions, problems, and next steps.
 3. Link relevant files, photos, calculations, and test results from the entry.
 4. Do not rewrite old entries. If something changes, add a dated correction or follow-up entry.
 
-See [`notebook/README.md`](notebook/README.md) and [`notebook/entries/TEMPLATE.md`](notebook/entries/TEMPLATE.md) for details.
+See [`notebook/README.md`](notebook/README.md) and [`notebook/chris/TEMPLATE.md`](notebook/chris/TEMPLATE.md) for details.
 
 ## Team
 
